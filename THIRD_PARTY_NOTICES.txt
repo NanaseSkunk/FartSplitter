@@ -1,0 +1,33 @@
+FartSplitter - Third Party Notices
+===================================
+
+This application bundles the following third-party components.
+Each component remains under its own license.
+
+ffmpeg / ffprobe (gyan.dev "essentials" build)
+  License: GNU General Public License v3 (GPLv3)
+  https://www.gyan.dev/ffmpeg/builds/
+  Source code: https://ffmpeg.org/download.html
+  The full GPLv3 license text is included in the ffmpeg download
+  archive and copied into the licenses folder at build time when
+  available. ffmpeg is invoked as a separate program; the
+  FartSplitter source code itself is not derived from ffmpeg.
+
+Python
+  License: Python Software Foundation License
+  https://docs.python.org/3/license.html
+
+NumPy
+  License: BSD 3-Clause (with bundled components under their own licenses)
+  https://numpy.org/doc/stable/license.html
+
+tkinterdnd2 / tkdnd
+  License: MIT / BSD-style (see the package distribution)
+  https://github.com/pmgagne/tkinterdnd2
+
+PyInstaller (bootloader)
+  License: GPLv2 with a special exception that allows distributing
+  applications built with it under any license.
+  https://pyinstaller.org/en/stable/license.html
+
+FartSplitter itself is distributed together with its source code.

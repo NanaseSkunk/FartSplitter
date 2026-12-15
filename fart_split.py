@@ -1,0 +1,838 @@
+#!/usr/bin/env python3
+"""Audio segment detection, denoising and export core."""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import wave
+from pathlib import Path
+
+import numpy as np
+
+SR = 44100
+NPERSEG = 2048
+HOP = 512
+BAND_LO, BAND_HI = 200, 2500
+TOTAL_LO, TOTAL_HI = 40, 8000
+
+def _find_tool(name: str) -> str:
+    """ffmpeg/ffprobe を探す: 同梱(exe化時) -> スクリプト隣 -> PATH。"""
+    exe = name + (".exe" if os.name == "nt" else "")
+    candidates = []
+    if getattr(sys, "_MEIPASS", None):
+        candidates.append(Path(sys._MEIPASS) / exe)
+    candidates.append(Path(sys.argv[0]).resolve().parent / exe)
+    candidates.append(Path(__file__).resolve().parent / exe)
+    candidates.append(Path(__file__).resolve().parent / "vendor" / exe)
+    for c in candidates:
+        if c.exists():
+            return str(c)
+    return shutil.which(name) or name
+
+MESSAGES = {
+    "ja": {
+        "load_error": "ファイルを読み込めませんでした。対応していない形式か、"
+                      "ファイルが破損している可能性があります。",
+        "audio_load_error": "音声を読み込めませんでした。対応していない形式か、"
+                            "ファイルが破損している可能性があります。",
+        "not_found": "入力ファイルが見つかりません: {path}",
+        "no_audio": "音声トラックが含まれていません。",
+        "auto": "自動調整: 感度 {sens:+.0f}dB / ノイズ除去 {denoise:.1f} / "
+                "区間外減衰 {outside:.0f}dB (SNR {snr}dB)",
+        "summary": "長さ {dur:.1f}秒 / ノイズフロア {floor}dB / "
+                   "検出区間 {count}件",
+        "segment": "  #{i:02d} {a:6.2f}-{b:6.2f}秒 ({d:5.2f}秒) "
+                   "ピーク {peak:.1f}dB",
+        "ambient": "環境音 {ab} -> {aa}dB / 区間内 {sb} -> {sa}dB",
+        "saved": "保存: {name} ({formats})",
+        "none": "なし",
+        "output": "出力先: {outdir}",
+        "loading": "読み込み中", "volume": "音量解析中",
+        "detecting": "区間検出中", "denoising": "ノイズ除去中",
+        "finishing": "解析仕上げ中", "analyzed": "解析完了",
+        "saving": "保存中", "saved_done": "保存完了",
+    },
+    "en": {
+        "load_error": "Could not load the file. The format may be "
+                      "unsupported or the file may be corrupted.",
+        "audio_load_error": "Could not load the audio. The format may be "
+                            "unsupported or the file may be corrupted.",
+        "not_found": "Input file not found: {path}",
+        "no_audio": "The file contains no audio track.",
+        "auto": "Auto adjust: sensitivity {sens:+.0f}dB / "
+                "denoise {denoise:.1f} / outside attenuation "
+                "{outside:.0f}dB (SNR {snr}dB)",
+        "summary": "Duration {dur:.1f}s / noise floor {floor}dB / "
+                   "segments {count}",
+        "segment": "  #{i:02d} {a:6.2f}-{b:6.2f}s ({d:5.2f}s) "
+                   "peak {peak:.1f}dB",
+        "ambient": "Ambient {ab} -> {aa}dB / in-segment {sb} -> {sa}dB",
+        "saved": "Saved: {name} ({formats})",
+        "none": "none",
+        "output": "Output: {outdir}",
+        "loading": "Loading", "volume": "Analyzing volume",
+        "detecting": "Detecting segments", "denoising": "Removing noise",
+        "finishing": "Finishing analysis", "analyzed": "Analysis complete",
+        "saving": "Saving", "saved_done": "Save complete",
+    },
+}
+
+def msg(lang, key, **kw):
+    return MESSAGES.get(lang, MESSAGES["ja"])[key].format(**kw)
+
+FFMPEG = _find_tool("ffmpeg")
+FFPROBE = _find_tool("ffprobe")
+MAX_DURATION_SEC = 2 * 60 * 60
+FFMPEG_INPUT_ARGS = ["-nostdin", "-protocol_whitelist", "file"]
+NO_WINDOW = ({"creationflags": 0x08000000} if os.name == "nt" else {})
+
+
+def _safe_input_path(path) -> Path:
+    resolved = Path(path).expanduser().resolve()
+    if not resolved.is_file():
+        raise FileNotFoundError(str(path))
+    return resolved
+
+
+def _safe_stem(stem: str) -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .")
+    return (cleaned or "audio")[:80]
+
+def probe(path: Path, lang="ja") -> dict:
+    path = _safe_input_path(path)
+    try:
+        out = subprocess.check_output(
+            [FFPROBE, "-v", "error", "-protocol_whitelist", "file",
+             "-show_streams", "-show_format",
+             "-of", "json", str(path)], text=True, encoding="utf-8",
+             errors="replace", stdin=subprocess.DEVNULL,
+             stderr=subprocess.DEVNULL, timeout=60, **NO_WINDOW)
+    except (subprocess.CalledProcessError, OSError,
+            UnicodeDecodeError, subprocess.TimeoutExpired):
+        raise ValueError(msg(lang, "load_error")) from None
+    try:
+        return json.loads(out)
+    except json.JSONDecodeError:
+        raise ValueError(msg(lang, "load_error")) from None
+
+def decode_audio(path: Path, lang="ja") -> np.ndarray:
+    """ステレオ float32 (2, N) で読み込む。モノラル素材は複製する。"""
+    path = _safe_input_path(path)
+    try:
+        raw = subprocess.check_output(
+            [FFMPEG, "-v", "error"] + FFMPEG_INPUT_ARGS
+            + ["-i", str(path), "-t", str(MAX_DURATION_SEC),
+               "-ac", "2", "-ar", str(SR), "-f", "f32le", "-"],
+            stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=1800, **NO_WINDOW)
+    except (subprocess.CalledProcessError, OSError,
+            UnicodeDecodeError, subprocess.TimeoutExpired):
+        raise ValueError(msg(lang, "audio_load_error")) from None
+    x = np.frombuffer(raw, dtype=np.float32).astype(np.float64)
+    if len(x) % 2:
+        x = x[:-1]
+    return x.reshape(-1, 2).T.copy()
+
+def write_wav(path: Path, x: np.ndarray) -> None:
+    """(ch, N) float -> 16bit wav。外部プロセスを使わず直接書く（高速）。"""
+    pcm = (np.clip(x, -1.0, 1.0).T * 32767).astype("<i2").tobytes()
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(x.shape[0])
+        wf.setsampwidth(2)
+        wf.setframerate(SR)
+        wf.writeframes(pcm)
+
+AUDIO_FORMATS = {
+    "wav": None,
+    "mp3": ["-c:a", "libmp3lame", "-b:a", "192k"],
+    "flac": ["-c:a", "flac"],
+    "ogg": ["-c:a", "libvorbis", "-q:a", "5"],
+    "m4a": ["-c:a", "aac", "-b:a", "192k"],
+}
+VIDEO_FORMATS = {
+    "mp4": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"],
+    "mkv": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"],
+    "mov": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"],
+    "webm": ["-c:v", "libvpx-vp9", "-b:v", "2M", "-deadline", "realtime",
+             "-cpu-used", "4", "-c:a", "libopus", "-b:a", "128k"],
+}
+
+def write_audio(path: Path, x: np.ndarray, fmt: str) -> None:
+    """音声形式 fmt で書き出す。wavは直接、それ以外はffmpegで変換。"""
+    if fmt == "wav":
+        write_wav(path, x)
+        return
+    pcm = np.clip(x, -1.0, 1.0).T.astype(np.float32).tobytes()
+    out_format = {"mp3": "mp3", "flac": "flac", "ogg": "ogg",
+                  "m4a": "ipod"}[fmt]
+    subprocess.run(
+        [FFMPEG, "-v", "error", "-nostdin", "-y", "-f", "f32le",
+         "-ar", str(SR), "-ac", str(x.shape[0]), "-i", "-"]
+        + AUDIO_FORMATS[fmt]
+        + ["-f", out_format, str(Path(path).resolve())],
+        input=pcm, check=True, stderr=subprocess.DEVNULL, timeout=1800, **NO_WINDOW)
+
+def apply_fades(audio: np.ndarray, fade_in: float,
+                fade_out: float) -> np.ndarray:
+    """フェードイン／アウトをコサインカーブで適用する（秒指定）。"""
+    n = audio.shape[1]
+    if n == 0:
+        return audio
+    fi = min(int(fade_in * SR), n // 2)
+    fo = min(int(fade_out * SR), n // 2)
+    if fi > 0:
+        ramp = 0.5 - 0.5 * np.cos(np.linspace(0, np.pi, fi))
+        audio[:, :fi] *= ramp
+    if fo > 0:
+        ramp = 0.5 + 0.5 * np.cos(np.linspace(0, np.pi, fo))
+        audio[:, -fo:] *= ramp
+    return audio
+
+_WINDOW = np.hanning(NPERSEG).astype(np.float64)
+
+def stft_np(x: np.ndarray):
+    """(周波数, 時刻, スペクトル) を返す。境界はゼロ埋め。"""
+    pad = NPERSEG // 2
+    xp = np.concatenate([np.zeros(pad), x, np.zeros(pad)])
+    n_frames = 1 + max(0, (len(xp) - NPERSEG) // HOP)
+    idx = (np.arange(NPERSEG)[None, :]
+           + HOP * np.arange(n_frames)[:, None])
+    frames = xp[idx] * _WINDOW
+    Z = np.fft.rfft(frames, axis=1).T / np.sqrt((_WINDOW ** 2).sum())
+    f = np.fft.rfftfreq(NPERSEG, 1.0 / SR)
+    t = np.arange(n_frames) * HOP / SR
+    return f, t, Z
+
+def istft_np(Z: np.ndarray, length: int) -> np.ndarray:
+    """stft_np の逆変換。length サンプルに切り取る。"""
+    frames = (np.fft.irfft(Z.T, n=NPERSEG, axis=1)
+              * np.sqrt((_WINDOW ** 2).sum()) * _WINDOW)
+    pad = NPERSEG // 2
+    total = pad * 2 + length
+    y = np.zeros(total + NPERSEG)
+    norm = np.zeros(total + NPERSEG)
+    win_sq = _WINDOW ** 2
+    idx = (np.arange(NPERSEG)[None, :]
+           + HOP * np.arange(frames.shape[0])[:, None])
+    np.add.at(y, idx, frames)
+    np.add.at(norm, idx, np.broadcast_to(win_sq, frames.shape))
+    norm[norm < 1e-10] = 1.0
+    y /= norm
+    return y[pad:pad + length]
+
+def median_filter5(x: np.ndarray) -> np.ndarray:
+    """長さ5のメディアンフィルタ（端は最近傍で埋める）。"""
+    xp = np.pad(x, 2, mode="edge")
+    windows = np.lib.stride_tricks.sliding_window_view(xp, 5)
+    return np.median(windows, axis=1)
+
+def box_blur(a: np.ndarray, size=(3, 5)) -> np.ndarray:
+    """2次元のボックスブラー（端は最近傍で埋める）。"""
+    out = a
+    for axis, k in enumerate(size):
+        pad = k // 2
+        padded = np.pad(out, [(pad, pad) if i == axis else (0, 0)
+                               for i in range(out.ndim)], mode="edge")
+        csum = np.cumsum(padded, axis=axis)
+        csum = np.pad(csum, [(1, 0) if i == axis else (0, 0)
+                              for i in range(out.ndim)])
+        hi = [slice(None)] * out.ndim
+        lo = [slice(None)] * out.ndim
+        hi[axis] = slice(k, k + out.shape[axis])
+        lo[axis] = slice(0, out.shape[axis])
+        out = (csum[tuple(hi)] - csum[tuple(lo)]) / k
+    return out
+
+def frame_features(mono: np.ndarray):
+    """フレームごとの (時刻, 帯域音量dB, 帯域比率) を返す。"""
+    f, t, Z = stft_np(mono)
+    power = np.abs(Z) ** 2
+    band = power[(f >= BAND_LO) & (f < BAND_HI)].sum(axis=0)
+    total = power[(f >= TOTAL_LO) & (f < TOTAL_HI)].sum(axis=0)
+    band_db = 10 * np.log10(band + 1e-20)
+    ratio = band / (total + 1e-20)
+    band_db_s = median_filter5(band_db)
+    ratio_s = median_filter5(ratio)
+    return t, band_db_s, ratio_s
+
+def detect(t, band_db, ratio, sensitivity=0.0, merge_gap=0.45,
+           min_duration=0.15):
+    """Detect segments with hysteresis thresholds."""
+    floor = float(np.percentile(band_db, 2))
+    start_thr = floor + 15 - sensitivity
+    cont_thr = floor + 9 - sensitivity
+    peak_thr = floor + 38 - sensitivity
+
+    active = np.zeros(len(t), dtype=bool)
+    on = False
+    for i in range(len(t)):
+        if not on:
+            if band_db[i] >= start_thr and ratio[i] > 0.30:
+                on = True
+        else:
+            if band_db[i] < cont_thr or ratio[i] <= 0.22:
+                on = False
+        active[i] = on
+
+    segs = []
+    i = 0
+    frame_dt = HOP / SR
+    while i < len(t):
+        if active[i]:
+            j = i
+            while j + 1 < len(t) and active[j + 1]:
+                j += 1
+            segs.append([t[i] - frame_dt / 2, t[j] + frame_dt / 2,
+                         float(band_db[i:j + 1].max())])
+            i = j + 1
+        else:
+            i += 1
+
+    cores = [s for s in segs
+             if s[1] - s[0] >= min_duration and s[2] >= peak_thr]
+    merged = []
+    for s in cores:
+        if merged and s[0] - merged[-1][1] <= merge_gap:
+            merged[-1][1] = s[1]
+            merged[-1][2] = max(merged[-1][2], s[2])
+        else:
+            merged.append(list(s))
+    kept = merged
+    info = {"noise_floor_band_db": round(floor, 1),
+            "start_threshold_db": round(start_thr, 1),
+            "peak_threshold_db": round(peak_thr, 1),
+            "raw_segments": len(segs), "merged_segments": len(merged)}
+    return kept, info
+
+def denoise(stereo: np.ndarray, segments, duration: float,
+            strength: float = 1.0, progress=None) -> np.ndarray:
+    """屁じゃない部分を環境音の見本にしたスペクトルゲート。"""
+    out = np.zeros_like(stereo)
+    for ch in range(stereo.shape[0]):
+        f, t, Z = stft_np(stereo[ch])
+        mag = np.abs(Z)
+
+        noise_mask = np.ones(len(t), dtype=bool)
+        for a, b, _ in segments:
+            noise_mask &= ~((t >= a - 0.35) & (t <= b + 0.35))
+        if noise_mask.sum() < 30:
+            energy = (mag ** 2).sum(axis=0)
+            k = max(10, int(0.02 * len(t)))
+            noise_mask = np.zeros(len(t), dtype=bool)
+            noise_mask[np.argsort(energy)[:k]] = True
+
+        noise_mag = np.median(mag[:, noise_mask], axis=1, keepdims=True)
+        floor_gain = 0.07
+        gain = np.sqrt(np.clip(
+            1.0 - strength * (noise_mag / (mag + 1e-12)) ** 2,
+            floor_gain ** 2, 1.0))
+        gain[f < 35, :] *= 0.1
+        gain = box_blur(gain, size=(3, 5))
+        gain = np.clip(gain, floor_gain, 1.0)
+
+        n = stereo.shape[1]
+        out[ch] = istft_np(Z * gain, n)
+        if progress:
+            progress((ch + 1) / stereo.shape[0])
+    return out
+
+def attenuate_outside(x: np.ndarray, segments, pad: float,
+                      attenuation_db: float) -> np.ndarray:
+    """
+    屁区間(+余白)の外側だけを滑らかに下げる。
+    定常ノイズはスペクトルゲートで消えるが、体の動き等の
+    一過性の環境音は見本と違うため残る。区間外を下げることで
+    屁本体に一切触れずにそちらも抑えられる。
+    """
+    if attenuation_db <= 0 or not segments:
+        return x
+    n = x.shape[1]
+    target = np.full(n, 10 ** (-attenuation_db / 20.0))
+    for a, b, *_ in segments:
+        lo = max(0, int((a - pad) * SR))
+        hi = min(n, int((b + pad) * SR))
+        target[lo:hi] = 1.0
+    ramp = int(0.15 * SR)
+    env = target
+    for _ in range(2):
+        padded = np.pad(env, ramp, mode="edge")
+        csum = np.concatenate([[0.0], np.cumsum(padded)])
+        env = (csum[2 * ramp + 1:] - csum[:-(2 * ramp + 1)]) / (2 * ramp + 1)
+    env = env[:n]
+    return x * env
+
+def rms_db(x: np.ndarray) -> float:
+    return float(20 * np.log10(np.sqrt(np.mean(x ** 2)) + 1e-12))
+
+def region_mask(n: int, segments, pad: float, inside: bool) -> np.ndarray:
+    mask = np.zeros(n, dtype=bool)
+    for a, b, *_ in segments:
+        lo = max(0, int((a - pad) * SR))
+        hi = min(n, int((b + pad) * SR))
+        mask[lo:hi] = True
+    return mask if inside else ~mask
+
+
+def auto_adjust(band_db: np.ndarray) -> dict:
+    """
+    音量解析に基づく自動調整。
+    ノイズフロアとピークの差(SNR)が大きい録音ほど感度を厳しくし、
+    小さい録音ほど感度を上げて小さい音も拾う。
+    """
+    floor = float(np.percentile(band_db, 2))
+    peak = float(np.percentile(band_db, 99.5))
+    snr = peak - floor
+    if snr >= 55:
+        sensitivity = -2.0
+    elif snr >= 45:
+        sensitivity = -1.0
+    elif snr >= 35:
+        sensitivity = 0.0
+    elif snr >= 28:
+        sensitivity = 4.0
+    else:
+        sensitivity = 8.0
+    if floor > -31:
+        denoise_strength = 1.4
+    elif floor > -46:
+        denoise_strength = 1.2
+    else:
+        denoise_strength = 1.0
+    outside_attenuation_db = 10.0 if snr >= 30 else 6.0
+    return {"sensitivity": sensitivity,
+            "denoise_strength": denoise_strength,
+            "outside_attenuation_db": outside_attenuation_db,
+            "noise_floor_band_db": round(floor, 1),
+            "peak_band_db": round(peak, 1),
+            "snr_db": round(snr, 1)}
+
+def analyze_file(input_path, pad=0.25, merge_gap=0.45, min_duration=0.15,
+                 sensitivity=0.0, denoise_strength=1.0,
+                 outside_attenuation_db=10.0, no_denoise=False,
+                 auto_adjust_enabled=False, log=print,
+                 progress=None, lang="ja") -> dict:
+    """
+    1ファイルを解析し、区間とノイズ除去済み音声をメモリ上に返す。
+    保存は export_segments() で行う（GUIの選択保存用）。
+    対応形式は ffmpeg が読み込める動画・音声形式全般。
+    """
+    input_path = Path(input_path)
+    if not input_path.exists():
+        raise FileNotFoundError(msg(lang, "not_found", path=input_path))
+
+    info = probe(input_path, lang=lang)
+    streams = info.get("streams", [])
+    has_video = any(s.get("codec_type") == "video" for s in streams)
+    if not any(s.get("codec_type") == "audio" for s in streams):
+        raise ValueError(msg(lang, "no_audio"))
+    duration = float(info["format"]["duration"])
+    if not (0 < duration <= MAX_DURATION_SEC):
+        raise ValueError(msg(lang, "load_error"))
+
+    if progress:
+        progress(0.05, msg(lang, "loading"))
+    stereo = decode_audio(input_path, lang=lang)
+    if progress:
+        progress(0.20, msg(lang, "volume"))
+    mono = stereo.mean(axis=0)
+    t, band_db, ratio = frame_features(mono)
+    if progress:
+        progress(0.35, msg(lang, "detecting"))
+
+    auto_info = None
+    if auto_adjust_enabled:
+        auto_info = auto_adjust(band_db)
+        sensitivity = auto_info["sensitivity"]
+        denoise_strength = auto_info["denoise_strength"]
+        outside_attenuation_db = auto_info["outside_attenuation_db"]
+        log(msg(lang, "auto", sens=sensitivity,
+                denoise=denoise_strength,
+                outside=outside_attenuation_db, snr=auto_info["snr_db"]))
+
+    segments, det_info = detect(t, band_db, ratio,
+                                sensitivity=sensitivity,
+                                merge_gap=merge_gap,
+                                min_duration=min_duration)
+    retry = 0
+    while not segments and retry < 3:
+        retry += 1
+        segments, det_info = detect(
+            t, band_db, ratio,
+            sensitivity=sensitivity + 6 * retry,
+            merge_gap=merge_gap, min_duration=min_duration)
+    if retry:
+        det_info["auto_sensitivity_bonus_db"] = 6 * retry
+
+    log(msg(lang, "summary", dur=duration,
+            floor=det_info["noise_floor_band_db"], count=len(segments)))
+    for i, (a, b, peak) in enumerate(segments, 1):
+        log(msg(lang, "segment", i=i, a=a, b=b, d=b - a, peak=peak))
+
+    if progress:
+        progress(0.45, msg(lang, "denoising"))
+    if no_denoise:
+        cleaned = stereo.copy()
+    else:
+        cleaned = denoise(
+            stereo, segments, duration, strength=denoise_strength,
+            progress=(lambda f: progress(0.45 + 0.40 * f, msg(lang, "denoising")))
+            if progress else None)
+        cleaned = attenuate_outside(cleaned, segments, pad,
+                                    outside_attenuation_db)
+    peak = np.abs(cleaned).max() if cleaned.size else 0.0
+    gain_note = None
+    if peak > 0.89:
+        cleaned *= 0.89 / peak
+        gain_note = (f"ピークが上限を超えたため全体を"
+                     f"{20 * np.log10(0.89 / peak):.1f}dB下げました")
+
+    n = stereo.shape[1]
+    out_mask = region_mask(n, segments, 0.35, inside=False)
+    in_mask = region_mask(n, segments, 0.0, inside=True)
+    measure = {}
+    if out_mask.sum() > SR // 2:
+        measure["ambient_before_db"] = round(rms_db(stereo[:, out_mask]), 1)
+        measure["ambient_after_db"] = round(rms_db(cleaned[:, out_mask]), 1)
+    if in_mask.sum() > SR // 2:
+        measure["segment_before_db"] = round(rms_db(stereo[:, in_mask]), 1)
+        measure["segment_after_db"] = round(rms_db(cleaned[:, in_mask]), 1)
+    if progress:
+        progress(0.95, msg(lang, "finishing"))
+    if "ambient_before_db" in measure:
+        log(msg(lang, "ambient", ab=measure["ambient_before_db"],
+                aa=measure["ambient_after_db"],
+                sb=measure.get("segment_before_db"),
+                sa=measure.get("segment_after_db")))
+
+    if progress:
+        progress(1.0, msg(lang, "analyzed"))
+    return {"input_path": input_path, "duration": duration,
+            "has_video": has_video, "segments": segments,
+            "cleaned": cleaned.astype(np.float32),
+            "detection": det_info, "measure": measure,
+            "gain_note": gain_note, "auto_adjust": auto_info,
+            "params": {"pad": pad, "merge_gap": merge_gap,
+                       "min_duration": min_duration,
+                       "sensitivity": sensitivity,
+                       "denoise_strength": denoise_strength,
+                       "outside_attenuation_db": outside_attenuation_db,
+                       "auto_adjust": auto_adjust_enabled}}
+
+def waveform_peaks(audio: np.ndarray, points: int = 220) -> list:
+    """波形表示用のピーク列 (0.0-1.0) を返す。audio は (ch, N)。"""
+    if audio.shape[1] == 0:
+        return [0.0] * points
+    mono = np.abs(audio).max(axis=0)
+    chunks = np.array_split(mono, points)
+    peaks = [float(c.max()) if len(c) else 0.0 for c in chunks]
+    top = max(peaks) or 1.0
+    return [float((p / top) ** 0.4) for p in peaks]
+
+def segment_audio(analysis: dict, index: int, pad: float = None):
+    """区間 index (0始まり) の音声と (開始, 終了) を返す。"""
+    a, b, _pk = analysis["segments"][index]
+    if pad is None:
+        pad = analysis["params"]["pad"]
+    ca = max(0.0, a - pad)
+    cb = min(analysis["duration"], b + pad)
+    audio = analysis["cleaned"][:, int(ca * SR):int(cb * SR)].copy()
+    return audio, ca, cb
+
+def balance_stereo(audio: np.ndarray,
+                   core_slice: slice = None) -> np.ndarray:
+    """左右をミックスして両チャンネルから同じ音を出す。"""
+    if audio.shape[0] != 2 or audio.shape[1] == 0:
+        return audio
+    mono = audio.mean(axis=0, keepdims=True)
+    mixed = np.repeat(mono, 2, axis=0)
+    peak = float(np.abs(mixed).max())
+    if peak > 0.89:
+        mixed = mixed * (0.89 / peak)
+    return mixed
+
+
+def normalize_gain_db(audio: np.ndarray, core_slice: slice,
+                      target_rms_db: float = -18.0) -> float:
+    """
+    区間本体のRMSが目標値になるゲイン(dB)を返す。
+    ゲインは -12〜+18dB に制限し、ピークが -1dBFS を超えないようにする。
+    """
+    core = audio[:, core_slice]
+    if core.size == 0:
+        return 0.0
+    current = rms_db(core)
+    gain = float(np.clip(target_rms_db - current, -12.0, 18.0))
+    peak = float(np.abs(audio).max()) if audio.size else 0.0
+    if peak > 0:
+        max_gain = 20 * np.log10(0.89 / peak)
+        gain = min(gain, max_gain)
+    return gain
+
+def export_segments(analysis: dict, indices, outdir=None,
+                    formats=("wav",), normalize=False, balance=False,
+                    normalize_target_db=-18.0, include_full=True,
+                    fade_in=0.05, fade_out=0.30, log=print,
+                    progress=None, lang="ja") -> None:
+    """解析結果から指定区間だけを保存する。"""
+    input_path = analysis["input_path"]
+    duration = analysis["duration"]
+    pad = analysis["params"]["pad"]
+    outdir = (Path(outdir) if outdir
+              else input_path.parent / (input_path.stem + "_farts"))
+    outdir.mkdir(parents=True, exist_ok=True)
+    cleaned = analysis["cleaned"]
+
+    stem = _safe_stem(input_path.stem)
+
+    def export_one(name, audio, ca, cb):
+        """1つの音声を選択形式すべてで保存し、保存できた形式を返す。"""
+        saved = []
+        for fmt in formats:
+            target = (outdir / f"{name}.{fmt}").resolve()
+            if target == _safe_input_path(input_path):
+                continue
+            if fmt in AUDIO_FORMATS:
+                write_audio(target, audio, fmt)
+                saved.append(fmt)
+            elif fmt in VIDEO_FORMATS:
+                if not analysis["has_video"]:
+                    continue
+                tmp_wav = outdir / f".{name}.tmp.wav"
+                write_wav(tmp_wav, audio)
+                try:
+                    subprocess.run(
+                        [FFMPEG, "-v", "error"] + FFMPEG_INPUT_ARGS
+                        + ["-y", "-ss", f"{ca:.3f}", "-to", f"{cb:.3f}",
+                           "-i", str(_safe_input_path(input_path)),
+                           "-i", str(tmp_wav.resolve()),
+                           "-map", "0:v:0", "-map", "1:a:0"]
+                        + VIDEO_FORMATS[fmt]
+                        + ["-shortest",
+                           str((outdir / f"{name}.{fmt}").resolve())],
+                        check=True, stdin=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL, timeout=1800, **NO_WINDOW)
+                finally:
+                    tmp_wav.unlink(missing_ok=True)
+                saved.append(fmt)
+        return saved
+
+    if include_full:
+        full = balance_stereo(cleaned.copy()) if balance else cleaned.copy()
+        if normalize and analysis["segments"]:
+            mask = region_mask(full.shape[1], analysis["segments"],
+                               0.0, inside=True)
+            if mask.sum() > SR // 10:
+                gain = float(np.clip(
+                    normalize_target_db - rms_db(full[:, mask]),
+                    -12.0, 18.0))
+                peak = float(np.abs(full).max()) or 1.0
+                gain = min(gain, 20 * np.log10(0.89 / peak))
+                full = full * (10 ** (gain / 20.0))
+        full_name = f"fart_{stem}_full"
+        saved_full = export_one(full_name, full, 0.0, duration)
+        log(msg(lang, "saved", name=full_name,
+                formats=", ".join(saved_full)
+                if saved_full else msg(lang, "none")))
+
+    indices = list(indices)
+    for pos, index in enumerate(indices):
+        if progress:
+            progress(pos / max(1, len(indices)), msg(lang, "saving"))
+        a, b, pk = analysis["segments"][index]
+        i = index + 1
+        audio, ca, cb = segment_audio(analysis, index)
+        gain_db = 0.0
+        if balance:
+            core = slice(int((a - ca) * SR), int((b - ca) * SR))
+            audio = balance_stereo(audio, core)
+        if normalize:
+            core = slice(int((a - ca) * SR), int((b - ca) * SR))
+            gain_db = normalize_gain_db(audio, core, normalize_target_db)
+            audio = audio * (10 ** (gain_db / 20.0))
+        audio = apply_fades(audio, fade_in, fade_out)
+        name = f"fart_{stem}_{i:03d}"
+        saved = export_one(name, audio, ca, cb)
+        log(msg(lang, "saved", name=name,
+                formats=", ".join(saved) if saved else msg(lang, "none")))
+
+    if progress:
+        progress(1.0, msg(lang, "saved_done"))
+    log(msg(lang, "output", outdir=outdir))
+
+
+def _processed_segment(analysis, index, normalize, target_db,
+                       fade_in, fade_out, balance=False):
+    a, b, _pk = analysis["segments"][index]
+    audio, ca, cb = segment_audio(analysis, index)
+    if balance:
+        core = slice(int((a - ca) * SR), int((b - ca) * SR))
+        audio = balance_stereo(audio, core)
+    if normalize:
+        core = slice(int((a - ca) * SR), int((b - ca) * SR))
+        gain = normalize_gain_db(audio, core, target_db)
+        audio = audio * (10 ** (gain / 20.0))
+    return apply_fades(audio, fade_in, fade_out), ca, cb
+
+def export_merged(items, outdir, formats=("wav",), normalize=False,
+                  normalize_target_db=-18.0, balance=False,
+                  fade_in=0.05,
+                  fade_out=0.30, log=print, progress=None, lang="ja",
+                  ) -> None:
+    """複数ファイルの選択区間を1つのファイルにまとめて保存する。
+
+    items: [(analysis, [segment indices]), ...]
+    """
+    outdir = Path(outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    audios = []
+    video_parts = []
+    total = max(1, sum(len(idx) for _a, idx in items))
+    done = 0
+    for analysis, indices in items:
+        for index in indices:
+            if progress:
+                progress(done / total * 0.8, msg(lang, "saving"))
+            audio, ca, cb = _processed_segment(
+                analysis, index, normalize, normalize_target_db,
+                fade_in, fade_out, balance)
+            audios.append(audio)
+            if analysis["has_video"]:
+                video_parts.append((analysis["input_path"], ca, cb, audio))
+            a, b, pk = analysis["segments"][index]
+            done += 1
+    merged = np.concatenate(audios, axis=1) if audios else np.zeros((2, 0))
+    name = "fart_merged"
+    saved = []
+    for fmt in formats:
+        if fmt in AUDIO_FORMATS:
+            write_audio(outdir / f"{name}.{fmt}", merged, fmt)
+            saved.append(fmt)
+        elif fmt in VIDEO_FORMATS and video_parts:
+            _export_merged_video(video_parts, outdir / f"{name}.{fmt}", fmt)
+            saved.append(fmt)
+    log(msg(lang, "saved", name=name,
+            formats=", ".join(saved) if saved else msg(lang, "none")))
+    if progress:
+        progress(1.0, msg(lang, "saved_done"))
+    log(msg(lang, "output", outdir=outdir))
+
+def _export_merged_video(parts, out_path, fmt):
+    """区間動画を連結して1本にする（解像度は最初の動画に合わせる）。"""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        list_file = tmp / "list.txt"
+        lines = []
+        for i, (input_path, ca, cb, audio) in enumerate(parts):
+            wav = tmp / f"part{i}.wav"
+            write_wav(wav, audio)
+            part = tmp / f"part{i}.mp4"
+            subprocess.run(
+                [FFMPEG, "-v", "error"] + FFMPEG_INPUT_ARGS
+                + ["-y", "-ss", f"{ca:.3f}", "-to", f"{cb:.3f}",
+                   "-i", str(_safe_input_path(input_path)),
+                   "-i", str(wav.resolve()),
+                 "-map", "0:v:0", "-map", "1:a:0",
+                 "-vf", "scale=1280:720:force_original_aspect_ratio="
+                        "decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,"
+                        "fps=30,setsar=1"]
+                + VIDEO_FORMATS["mp4"] + ["-shortest", str(part)],
+                check=True, stdin=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, timeout=1800, **NO_WINDOW)
+            lines.append("file '"
+                         + str(part).replace("'", "'\\''") + "'")
+        list_file.write_text("\n".join(lines), encoding="utf-8")
+        subprocess.run(
+            [FFMPEG, "-v", "error", "-nostdin", "-y",
+             "-protocol_whitelist", "file", "-f", "concat",
+             "-safe", "0", "-i", str(list_file.resolve())]
+            + VIDEO_FORMATS[fmt] + [str(Path(out_path).resolve())],
+            check=True, stdin=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, timeout=1800, **NO_WINDOW)
+
+def process_file(input_path, outdir=None, pad=0.25, merge_gap=0.45,
+                 min_duration=0.15, sensitivity=0.0, denoise_strength=1.0,
+                 outside_attenuation_db=10.0, no_denoise=False,
+                 audio_only=False, auto_adjust_enabled=False,
+                 normalize=False, formats=None, fade_in=0.05,
+                 fade_out=0.30, log=print, lang="ja") -> dict:
+    """解析して全区間を保存する（コマンドライン用）。"""
+    analysis = analyze_file(
+        input_path, pad=pad, merge_gap=merge_gap,
+        min_duration=min_duration, sensitivity=sensitivity,
+        denoise_strength=denoise_strength,
+        outside_attenuation_db=outside_attenuation_db,
+        no_denoise=no_denoise, auto_adjust_enabled=auto_adjust_enabled,
+        log=log, lang=lang)
+    if formats is None:
+        formats = ("wav",) if audio_only else ("wav", "mp4")
+    return export_segments(analysis, range(len(analysis["segments"])),
+                           outdir=outdir, formats=formats,
+                           normalize=normalize, fade_in=fade_in,
+                           fade_out=fade_out, log=log, lang=lang)
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description="屁動画・音声のノイズ除去と自動分割")
+    ap.add_argument("input", type=Path, nargs="+",
+                    help="入力ファイル（複数指定可。ffmpeg対応形式全般）")
+    ap.add_argument("-o", "--outdir", type=Path, default=None,
+                    help="出力先（複数ファイル時は各ファイルの隣）")
+    ap.add_argument("--pad", type=float, default=0.25, help="前後の余白(秒)")
+    ap.add_argument("--merge-gap", type=float, default=0.45,
+                    help="この秒数以内の間隔は同じ区間にまとめる")
+    ap.add_argument("--min-duration", type=float, default=0.15)
+    ap.add_argument("--sensitivity", type=float, default=0.0,
+                    help="+で小さい音も拾う / -で誤検出を減らす (dB)")
+    ap.add_argument("--denoise-strength", type=float, default=1.0)
+    ap.add_argument("--outside-attenuation-db", type=float, default=10.0,
+                    help="区間の外側を下げる量。0で無効")
+    ap.add_argument("--auto-adjust", action="store_true",
+                    help="ファイルごとに音量を解析して調整を自動設定する")
+    ap.add_argument("--normalize", action="store_true",
+                    help="出力音量を統一する（区間RMS -18dB目安）")
+    ap.add_argument("--no-denoise", action="store_true")
+    ap.add_argument("--audio-only", action="store_true",
+                    help="動画形式を出さず音声形式だけ出す")
+    ap.add_argument("--formats", default="wav",
+                    help="保存形式をカンマ区切りで指定 "
+                         "(wav,mp3,flac,ogg,m4a,mp4,mkv,mov,webm)")
+    ap.add_argument("--fade-in", type=float, default=0.05,
+                    help="フェードイン(秒)")
+    ap.add_argument("--fade-out", type=float, default=0.30,
+                    help="フェードアウト(秒)")
+    ap.add_argument("--lang", choices=["ja", "en"], default="ja",
+                    help="表示言語 / display language")
+    args = ap.parse_args()
+    status = 0
+    for path in args.input:
+        try:
+            process_file(path,
+                         outdir=args.outdir if len(args.input) == 1 else None,
+                         pad=args.pad, merge_gap=args.merge_gap,
+                         min_duration=args.min_duration,
+                         sensitivity=args.sensitivity,
+                         denoise_strength=args.denoise_strength,
+                         outside_attenuation_db=args.outside_attenuation_db,
+                         no_denoise=args.no_denoise,
+                         audio_only=args.audio_only,
+                         auto_adjust_enabled=args.auto_adjust,
+                         normalize=args.normalize,
+                         formats=tuple(f.strip().lower() for f in
+                                       args.formats.split(",") if f.strip()),
+                         fade_in=args.fade_in, fade_out=args.fade_out,
+                         lang=args.lang)
+        except (FileNotFoundError, ValueError) as e:
+            print(e, file=sys.stderr)
+            status = 1
+    return status
+
+if __name__ == "__main__":
+    sys.exit(main())

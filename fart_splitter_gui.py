@@ -1,0 +1,1097 @@
+#!/usr/bin/env python3
+"""FartSplitter graphical user interface."""
+
+import json
+import locale
+import os
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+try:
+    from tkinterdnd2 import DND_FILES, TkinterDnD
+    HAS_DND = True
+except ImportError:
+    HAS_DND = False
+
+if os.name == "nt":
+    import winsound
+
+from fart_split import (SR, analyze_file, apply_fades,
+                        balance_stereo,
+                        export_segments,
+                        normalize_gain_db, segment_audio, waveform_peaks,
+                        write_wav)
+
+SETTINGS_PATH = Path.home() / ".fart_splitter_settings.json"
+NO_WINDOW = ({"creationflags": 0x08000000} if os.name == "nt" else {})
+def _app_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        parent = exe_dir.parent
+        if (exe_dir.name == "FartSplitter"
+                and (parent / "build_windows.bat").exists()):
+            return parent
+        return exe_dir
+    return Path(__file__).resolve().parent
+
+
+APP_DIR = _app_dir()
+DEFAULT_OUTPUT_DIR = APP_DIR / "output"
+SETTINGS_VERSION = 4
+PREVIEW_DIR = Path(tempfile.mkdtemp(prefix="fart_splitter_"))
+WAVE_WIDTH = 260
+WAVE_HEIGHT = 34
+
+STRINGS = {
+    "ja": {
+        "drop": "ここに動画・音声ファイルをドラッグ＆ドロップ\n"
+                "（複数ファイル可／クリックで選択）",
+        "drop_no_dnd": "クリックして動画・音声ファイルを選択",
+        "language": "言語 / Language",
+        "input_files": "入力ファイル",
+        "add": "追加", "remove": "選択を削除", "clear": "クリア",
+        "settings": "解析・出力設定",
+        "sensitivity": "感度",
+        "denoise_strength": "ノイズ除去の強さ",
+        "outside_attenuation_db": "区間の外側を下げる量",
+        "merge_gap": "結合間隔",
+        "pad": "前後の余白",
+        "tip_sensitivity": "区間の検出のしやすさです。上げるほど小さい音も"
+                           "区間として拾います。（自動調整対象）",
+        "tip_denoise_strength": "環境音をどれだけ強く消すかです。強すぎると"
+                                "対象の音も痩せてしまいます。（自動調整対象）",
+        "tip_outside_attenuation_db": "区間の外側にある音をどれだけ下げるか"
+                                      "です。区間内の音には影響しません。"
+                                      "（自動調整対象）",
+        "tip_merge_gap": "この秒数以内は同じ区間として扱われます",
+        "tip_pad": "保存する区間の前後に付ける余白の長さです。",
+        "tip_fade_in": "区間の冒頭をなめらかに立ち上げる長さです。",
+        "tip_fade_out": "区間の終わりをなめらかに消していく長さです。",
+        "fade_in": "フェードイン", "fade_out": "フェードアウト",
+        "sec": "秒",
+        "auto_adjust": "ファイルごとに音量を解析して調整を自動設定する",
+        "normalize": "出力音量を自動で統一する",
+        "balance": "左右から同じ音が聞こえるようにする",
+        "formats": "保存形式（複数選択可）",
+        "audio": "音声:", "video": "動画:",
+        "include_full": "全体の除去済み音声も保存（選択した形式で出力）",
+        "merge": "複数ファイルの書き出しを1つのフォルダにまとめる",
+        "output_dir": "出力先フォルダ",
+        "browse": "参照…",
+        "choose_output_title": "出力先フォルダを選択",
+        "analyze": "解析", "save_selected": "選択した項目を保存",
+        "select_all": "すべて選択", "select_none": "すべて解除",
+        "open_folder": "出力フォルダを開く",
+        "results": "解析結果（保存する区間を選択してください）",
+        "progress": "進行状況: {pct:.0f}%（{label}）",
+        "empty": "ファイルを追加して「解析」を押してください。",
+        "segments_count": "{name}（{count}区間）",
+        "no_segments": "区間が検出されませんでした。感度を上げて"
+                       "再解析してください。",
+        "play": "再生", "stop": "停止",
+        "ready": "準備完了。動画・音声ファイルを追加してください。",
+        "no_dnd": "tkinterdnd2 が無いため、ドラッグ＆ドロップは無効です。",
+        "error": "エラー: {name}: {e}", "error_plain": "エラー: {e}",
+        "preview_error": "プレビュー生成エラー: {e}",
+        "done": "処理が完了しました。",
+        "saving": "=== 保存: {name} ({count}区間) ===",
+        "choose_title": "動画・音声ファイルを選択",
+        "file_types": "動画・音声ファイル", "all_files": "すべてのファイル",
+        "no_selection": "保存する区間が選択されていません。",
+        "no_format": "保存形式を選択してください。",
+    },
+    "en": {
+        "drop": "Drag and drop video / audio files here\n"
+                "(multiple files supported / click to select)",
+        "drop_no_dnd": "Click to select video / audio files",
+        "language": "言語 / Language",
+        "input_files": "Input files",
+        "add": "Add", "remove": "Remove", "clear": "Clear",
+        "settings": "Analysis / output settings",
+        "sensitivity": "Sensitivity",
+        "denoise_strength": "Noise reduction strength",
+        "outside_attenuation_db": "Outside attenuation",
+        "merge_gap": "Merge gap",
+        "pad": "Padding before / after",
+        "tip_sensitivity": "How easily segments are detected. Higher "
+                           "values pick up quieter sounds. (Auto-adjusted)",
+        "tip_denoise_strength": "How strongly ambient noise is removed. "
+                                "Too strong and the target sound thins "
+                                "out. (Auto-adjusted)",
+        "tip_outside_attenuation_db": "How much sound outside segments "
+                                      "is lowered. Sound inside segments "
+                                      "is not affected. (Auto-adjusted)",
+        "tip_merge_gap": "Gaps within this duration are treated as "
+                         "the same segment",
+        "tip_pad": "Padding added before and after each saved segment.",
+        "tip_fade_in": "Length of the fade-in at the start of a segment.",
+        "tip_fade_out": "Length of the fade-out at the end of a segment.",
+        "fade_in": "Fade in", "fade_out": "Fade out",
+        "sec": "s",
+        "auto_adjust": "Analyze volume per file and adjust automatically",
+        "normalize": "Normalize output volume automatically",
+        "balance": "Make left and right channels identical",
+        "formats": "Save formats (multiple selection)",
+        "audio": "Audio:", "video": "Video:",
+        "include_full": "Also save full denoised audio (in the selected formats)",
+        "merge": "Put exports from multiple files into one folder",
+        "output_dir": "Output folder",
+        "browse": "Browse…",
+        "choose_output_title": "Select output folder",
+        "analyze": "Analyze", "save_selected": "Save selected",
+        "select_all": "Select all", "select_none": "Select none",
+        "open_folder": "Open output folder",
+        "results": "Results (select segments to save)",
+        "progress": "Progress: {pct:.0f}% ({label})",
+        "empty": "Add files and press \"Analyze\".",
+        "segments_count": "{name} ({count} segments)",
+        "no_segments": "No segments detected. Increase sensitivity "
+                       "and analyze again.",
+        "play": "Play", "stop": "Stop",
+        "ready": "Ready. Add video / audio files.",
+        "no_dnd": "tkinterdnd2 is not available; drag and drop is disabled.",
+        "error": "Error: {name}: {e}", "error_plain": "Error: {e}",
+        "preview_error": "Preview generation error: {e}",
+        "done": "Processing complete.",
+        "saving": "=== Saving: {name} ({count} segments) ===",
+        "choose_title": "Select video / audio files",
+        "file_types": "Video / audio files", "all_files": "All files",
+        "no_selection": "No segments are selected.",
+        "no_format": "Select at least one save format.",
+    },
+}
+
+SLIDERS = [
+    ("sensitivity", -10, 10, 0.0, "{:+.0f} dB"),
+    ("denoise_strength", 0.0, 2.0, 1.0, "{:.1f}"),
+    ("outside_attenuation_db", 0, 20, 10.0, "{:.0f} dB"),
+    ("merge_gap", 0.1, 1.5, 0.45, "{:.2f} {sec}"),
+    ("pad", 0.0, 1.0, 0.25, "{:.2f} {sec}"),
+    ("fade_in", 0.0, 2.0, 0.05, "{:.2f} {sec}"),
+    ("fade_out", 0.0, 2.0, 0.30, "{:.2f} {sec}"),
+]
+AUTO_KEYS = {"sensitivity", "denoise_strength", "outside_attenuation_db"}
+ANALYZE_KEYS = ["sensitivity", "denoise_strength",
+                "outside_attenuation_db", "merge_gap", "pad"]
+AUDIO_FORMATS = ["wav", "mp3", "flac", "ogg", "m4a"]
+VIDEO_FORMATS = ["mp4", "mkv", "mov", "webm"]
+LANGUAGES = {"日本語": "ja", "English": "en"}
+
+def detect_language():
+    """初回起動時の表示言語。日本語環境なら日本語、それ以外は英語。"""
+    candidates = []
+    for var in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
+        if os.environ.get(var):
+            candidates.append(os.environ[var])
+    try:
+        candidates.append(locale.getlocale()[0] or "")
+    except Exception:
+        pass
+    for cand in candidates:
+        low = cand.lower()
+        if low.startswith("ja") or "japanese" in low:
+            return "ja"
+        if low:
+            return "en"
+    return "ja"
+
+class Tooltip:
+    """カーソルを合わせたときに説明を表示する。"""
+
+    def __init__(self, widget, text):
+        self.widget = widget
+        self.text = text
+        self.tip = None
+        self.after_id = None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+
+    def _schedule(self, _event=None):
+        self._cancel()
+        self.after_id = self.widget.after(400, self._show)
+
+    def _cancel(self):
+        if self.after_id:
+            self.widget.after_cancel(self.after_id)
+            self.after_id = None
+
+    def _show(self):
+        if self.tip or not self.text:
+            return
+        x = self.widget.winfo_pointerx() + 16
+        y = self.widget.winfo_pointery() + 20
+        self.tip = tk.Toplevel(self.widget)
+        self.tip.wm_overrideredirect(True)
+        self.tip.wm_geometry(f"+{x}+{y}")
+        tk.Label(self.tip, text=self.text, bg="#ffffe0", fg="#000000",
+                 relief="solid", borderwidth=1, padx=6, pady=3,
+                 font=("", 9), wraplength=320, justify="left").pack()
+
+    def _hide(self, _event=None):
+        self._cancel()
+        if self.tip:
+            self.tip.destroy()
+            self.tip = None
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        root.title("FartSplitter v1.0.0")
+        root.geometry("1220x840")
+        root.minsize(980, 660)
+        self.lang = detect_language()
+        self.files = []
+        self.results = []
+        self.rows = []
+        self.log_queue = queue.Queue()
+        self.busy = False
+        self.last_outdir = None
+        self.vars = {}
+        self.scales = {}
+        self.format_vars = {}
+        self.preview_cache = {}
+        self.preview_proc = None
+        self.playing = None
+        self._mci_open = False
+        self._set_window_icon()
+        self._load_settings()
+        self._build_ui()
+        self._apply_auto_state()
+        root.after(80, self._poll_queue)
+        root.after(60, self._update_playback)
+        root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _set_window_icon(self):
+        """タスクバー等にTk標準の羽アイコンではなく専用アイコンを出す。"""
+        candidates = []
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(Path(meipass) / "app.ico")
+        candidates.append(Path(__file__).resolve().parent / "app.ico")
+        for icon in candidates:
+            if icon.exists():
+                try:
+                    self.root.iconbitmap(default=str(icon))
+                except Exception:
+                    pass
+                break
+        if os.name == "nt":
+            try:
+                import ctypes
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                    "FartSplitter.App")
+            except Exception:
+                pass
+
+    def t(self, key, **kw):
+        return STRINGS[self.lang][key].format(**kw)
+
+    def _build_ui(self):
+        left = tk.Frame(self.root, width=460)
+        left.pack(side="left", fill="y", padx=(10, 4), pady=8)
+        left.pack_propagate(False)
+        right = tk.Frame(self.root)
+        right.pack(side="left", fill="both", expand=True,
+                   padx=(4, 10), pady=8)
+        pad = {"padx": 4, "pady": 4}
+
+        lang_row = tk.Frame(left)
+        lang_row.pack(fill="x", **pad)
+        ttk.Label(lang_row, text=self.t("language")).pack(side="left")
+        self.lang_var = tk.StringVar(
+            value=[k for k, v in LANGUAGES.items() if v == self.lang][0])
+        lang_box = ttk.Combobox(lang_row, textvariable=self.lang_var,
+                                values=list(LANGUAGES.keys()),
+                                state="readonly", width=12)
+        lang_box.pack(side="left", padx=8)
+        lang_box.bind("<<ComboboxSelected>>", self._on_language_change)
+
+        file_frame = ttk.LabelFrame(left, text=self.t("input_files"))
+        file_frame.pack(fill="x", **pad)
+        list_container = tk.Frame(file_frame)
+        list_container.pack(side="left", fill="both", expand=True,
+                            padx=6, pady=6)
+        self.file_list = tk.Listbox(list_container, height=4,
+                                    selectmode="extended")
+        self.file_list.pack(fill="both", expand=True)
+        for path in self.files:
+            self.file_list.insert("end", str(path))
+        self.drop_hint = tk.Label(
+            list_container,
+            text=self.t("drop" if HAS_DND else "drop_no_dnd"),
+            font=("", 10), cursor="hand2", bg="white", fg="#555555")
+        self.drop_hint.place(relx=0, rely=0, relwidth=1, relheight=1)
+        self.drop_hint.bind("<Button-1>", lambda e: self._choose_files())
+        if HAS_DND:
+            for widget in (self.file_list, self.drop_hint, file_frame):
+                widget.drop_target_register(DND_FILES)
+                widget.dnd_bind("<<Drop>>", self._on_drop)
+                widget.dnd_bind(
+                    "<<DropEnter>>",
+                    lambda e: self.drop_hint.config(bg="#e8f0fe"))
+                widget.dnd_bind(
+                    "<<DropLeave>>",
+                    lambda e: self.drop_hint.config(bg="white"))
+        self._update_drop_hint()
+        file_btns = tk.Frame(file_frame)
+        file_btns.pack(side="left", padx=2)
+        ttk.Button(file_btns, text=self.t("add"),
+                   command=self._choose_files).pack(fill="x", pady=2)
+        ttk.Button(file_btns, text=self.t("remove"),
+                   command=self._remove_selected_files).pack(fill="x", pady=2)
+        ttk.Button(file_btns, text=self.t("clear"),
+                   command=self._clear_files).pack(fill="x", pady=2)
+
+        frame = ttk.LabelFrame(left, text=self.t("settings"))
+        frame.pack(fill="x", **pad)
+        self.value_labels = {}
+        saved_values = {k: v[0].get() for k, v in self.vars.items()}
+        for row, (key, lo, hi, default, fmt) in enumerate(SLIDERS):
+            var = tk.DoubleVar(value=saved_values.get(key, default))
+            self.vars[key] = (var, fmt)
+            label = ttk.Label(frame, text=self.t(key))
+            label.grid(row=row, column=0, sticky="w", padx=6, pady=2)
+            scale = ttk.Scale(frame, from_=lo, to=hi, variable=var,
+                              command=lambda _v, k=key: self._refresh_value(k))
+            scale.grid(row=row, column=1, sticky="ew", padx=6)
+            self.scales[key] = scale
+            tip = self.t(f"tip_{key}")
+            Tooltip(label, tip)
+            Tooltip(scale, tip)
+            self.value_labels[key] = ttk.Label(frame, width=9)
+            self.value_labels[key].grid(row=row, column=2, padx=6)
+            self._refresh_value(key)
+        frame.columnconfigure(1, weight=1)
+
+        if not hasattr(self, "auto_adjust"):
+            self.auto_adjust = tk.BooleanVar(value=True)
+            self.normalize = tk.BooleanVar(value=True)
+            self.balance = tk.BooleanVar(value=True)
+            self.include_full = tk.BooleanVar(value=False)
+            for fmt in AUDIO_FORMATS + VIDEO_FORMATS:
+                self.format_vars[fmt] = tk.BooleanVar(value=(fmt == "wav"))
+        ttk.Checkbutton(left, text=self.t("auto_adjust"),
+                        variable=self.auto_adjust,
+                        command=self._apply_auto_state).pack(
+                            anchor="w", padx=8)
+        ttk.Checkbutton(left, text=self.t("normalize"),
+                        variable=self.normalize).pack(anchor="w", padx=8)
+        ttk.Checkbutton(left, text=self.t("balance"),
+                        variable=self.balance).pack(anchor="w", padx=8)
+
+        fmt_frame = ttk.LabelFrame(left, text=self.t("formats"))
+        fmt_frame.pack(fill="x", **pad)
+        ttk.Label(fmt_frame, text=self.t("audio")).grid(
+            row=0, column=0, padx=6, pady=3, sticky="w")
+        for col, fmt in enumerate(AUDIO_FORMATS, start=1):
+            ttk.Checkbutton(fmt_frame, text=fmt.upper(), width=7,
+                            variable=self.format_vars[fmt]).grid(
+                                row=0, column=col, padx=3, sticky="w")
+        ttk.Label(fmt_frame, text=self.t("video")).grid(
+            row=1, column=0, padx=6, pady=3, sticky="w")
+        for col, fmt in enumerate(VIDEO_FORMATS, start=1):
+            ttk.Checkbutton(fmt_frame, text=fmt.upper(), width=7,
+                            variable=self.format_vars[fmt]).grid(
+                                row=1, column=col, padx=3, sticky="w")
+        for col in range(1, 6):
+            fmt_frame.columnconfigure(col, uniform="fmt", weight=1)
+        ttk.Checkbutton(fmt_frame, text=self.t("include_full"),
+                        variable=self.include_full).grid(
+                            row=2, column=0, columnspan=6, padx=6,
+                            pady=3, sticky="w")
+        if not hasattr(self, "merge"):
+            self.merge = tk.BooleanVar(value=False)
+            DEFAULT_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+            self.output_dir = tk.StringVar(
+                value=str(DEFAULT_OUTPUT_DIR))
+        ttk.Checkbutton(fmt_frame, text=self.t("merge"),
+                        variable=self.merge).grid(
+                            row=3, column=0, columnspan=6, padx=6,
+                            pady=3, sticky="w")
+        ttk.Label(fmt_frame, text=self.t("output_dir")).grid(
+            row=4, column=0, columnspan=6, padx=6, pady=(6, 0),
+            sticky="w")
+        out_row = tk.Frame(fmt_frame)
+        out_row.grid(row=5, column=0, columnspan=6, padx=6, pady=3,
+                     sticky="ew")
+        ttk.Entry(out_row, textvariable=self.output_dir).pack(
+            side="left", fill="x", expand=True)
+        ttk.Button(out_row, text=self.t("browse"),
+                   command=self._choose_output_dir).pack(
+                       side="left", padx=(6, 0))
+
+        self.analyze_btn = ttk.Button(
+            left, text=self.t("analyze"), command=self._start_analyze,
+            state="normal" if self.files and not self.busy else "disabled")
+        self.analyze_btn.pack(fill="x", padx=7, pady=6)
+
+        log_font = ("Yu Gothic UI", 9, "normal") if os.name == "nt" \
+            else ("", 9, "normal")
+        self.log = tk.Text(left, height=7, state="disabled", font=log_font)
+        self.log.pack(fill="both", expand=True, **pad)
+
+        self.result_heading = ttk.Label(right, text=self.t("results"))
+        self.result_heading.pack(anchor="w", pady=(0, 2))
+        self.result_frame = tk.Frame(
+            right, highlightthickness=1, highlightbackground="#cccccc")
+        self.result_frame.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(self.result_frame, highlightthickness=0,
+                                bd=0)
+        scrollbar = ttk.Scrollbar(self.result_frame, orient="vertical",
+                                  command=self.canvas.yview)
+        self.rows_frame = tk.Frame(self.canvas)
+        self.rows_frame.bind("<Configure>", self._on_rows_configure)
+        self.canvas.bind("<Configure>", self._on_rows_configure)
+        self.rows_window = self.canvas.create_window(
+            (0, 0), window=self.rows_frame, anchor="nw")
+        self.canvas.configure(yscrollcommand=scrollbar.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        self.canvas.bind_all("<MouseWheel>", self._on_mousewheel)
+        self.empty_label = None
+        if not self.results:
+            self.empty_label = ttk.Label(
+                self.rows_frame, text=self.t("empty"))
+            self.empty_label.pack(anchor="w", padx=10, pady=8)
+
+        result_btns = tk.Frame(right)
+        result_btns.pack(fill="x", pady=(6, 0))
+        ttk.Button(result_btns, text=self.t("select_all"),
+                   command=lambda: self._set_all_rows(True)).grid(
+                       row=0, column=0, padx=3, pady=3, sticky="ew")
+        ttk.Button(result_btns, text=self.t("select_none"),
+                   command=lambda: self._set_all_rows(False)).grid(
+                       row=0, column=1, padx=3, pady=3, sticky="ew")
+        self.save_btn = ttk.Button(
+            result_btns, text=self.t("save_selected"),
+            command=self._start_save,
+            state="normal" if self.rows and not self.busy else "disabled")
+        self.save_btn.grid(row=0, column=2, padx=3, pady=3, sticky="ew")
+        self.open_btn = ttk.Button(
+            result_btns, text=self.t("open_folder"),
+            command=self._open_outdir,
+            state="normal" if self.last_outdir else "disabled")
+        self.open_btn.grid(row=0, column=3, padx=3, pady=3, sticky="ew")
+        for col in range(4):
+            result_btns.columnconfigure(col, weight=1)
+
+    def _rebuild_ui(self):
+        """言語切替時に状態を保持して画面を作り直す。"""
+        self._stop_preview()
+        log_text = self.log.get("1.0", "end-1c") if hasattr(self, "log") else ""
+        results = self.results
+        selections = {}
+        for row in self.rows:
+            selections[(row["result"], row["segment"])] = row["var"].get()
+        for child in self.root.winfo_children():
+            child.destroy()
+        self.results = []
+        self.rows = []
+        self._build_ui()
+        self._apply_auto_state()
+        if log_text:
+            self._log(log_text)
+        for analysis in results:
+            self._add_result_rows(analysis, selections=selections)
+
+    def _on_language_change(self, _event=None):
+        new_lang = LANGUAGES.get(self.lang_var.get(), "ja")
+        if new_lang != self.lang:
+            self.lang = new_lang
+            self._rebuild_ui()
+
+    def _on_mousewheel(self, event):
+        self.canvas.yview_scroll(int(-event.delta / 120), "units")
+
+    def _refresh_value(self, key):
+        var, fmt = self.vars[key]
+        self.value_labels[key].config(
+            text=fmt.format(var.get(), sec=self.t("sec")))
+
+    def _apply_auto_state(self):
+        state = "disabled" if self.auto_adjust.get() else "normal"
+        for key in AUTO_KEYS:
+            if key in self.scales:
+                self.scales[key].config(state=state)
+
+    def _choose_files(self):
+        file_types = [
+            (self.t("file_types"),
+             "*.mp4 *.mov *.mkv *.webm *.avi *.wmv *.flv *.m4v *.mpg "
+             "*.mpeg *.ts *.mts *.3gp *.wav *.mp3 *.m4a *.aac *.flac "
+             "*.ogg *.opus *.wma *.aiff *.aif *.amr *.mka"),
+            (self.t("all_files"), "*.*")]
+        paths = filedialog.askopenfilenames(
+            title=self.t("choose_title"), filetypes=file_types)
+        if paths:
+            self._add_files(list(paths))
+
+    def _update_drop_hint(self):
+        if self.files:
+            self.drop_hint.place_forget()
+        else:
+            self.drop_hint.place(relx=0, rely=0, relwidth=1, relheight=1)
+
+    def _choose_output_dir(self):
+        path = filedialog.askdirectory(
+            title=self.t("choose_output_title"))
+        if path:
+            self.output_dir.set(path)
+
+    def _on_drop(self, event):
+        self.drop_hint.config(bg="white")
+        paths = [p for p in self.root.tk.splitlist(event.data)
+                 if p and Path(p).is_file()]
+        if paths:
+            self._add_files(paths)
+
+    def _add_files(self, paths):
+        for p in paths:
+            path = Path(p)
+            if path not in self.files:
+                self.files.append(path)
+                self.file_list.insert("end", str(path))
+        self._update_drop_hint()
+        self.analyze_btn.config(
+            state="normal" if self.files and not self.busy else "disabled")
+
+    def _remove_selected_files(self):
+        for i in reversed(self.file_list.curselection()):
+            self.file_list.delete(i)
+            del self.files[i]
+        self._update_drop_hint()
+        if not self.files:
+            self.analyze_btn.config(state="disabled")
+
+    def _clear_files(self):
+        self.files = []
+        self.file_list.delete(0, "end")
+        self._update_drop_hint()
+        self.analyze_btn.config(state="disabled")
+
+    def _analyze_params(self):
+        return {key: self.vars[key][0].get() for key in ANALYZE_KEYS}
+
+    def _start_analyze(self):
+        if self.busy or not self.files:
+            return
+        self._stop_preview()
+        self._set_busy(True)
+        self._clear_rows()
+        threading.Thread(
+            target=self._analyze_worker,
+            args=(list(self.files), self._analyze_params(),
+                  self.auto_adjust.get(), self.lang),
+            daemon=True).start()
+
+    def _analyze_worker(self, files, params, auto, lang):
+        total = max(1, len(files))
+        for i, path in enumerate(files):
+            self.log_queue.put(("log", f"\n=== {path.name} ==="))
+
+            def progress(frac, label, i=i, path=path):
+                pct = (i + frac) / total * 100
+                self.log_queue.put(
+                    ("progress", (pct, f"{path.name}: {label}")))
+
+            try:
+                analysis = analyze_file(
+                    path, auto_adjust_enabled=auto,
+                    log=lambda m: self.log_queue.put(("log", str(m))),
+                    progress=progress, lang=lang, **params)
+                self.log_queue.put(("result", analysis))
+            except Exception as e:
+                self.log_queue.put(
+                    ("log", STRINGS[lang]["error"].format(
+                        name=path.name, e=e)))
+                progress(1.0, "Error" if lang == "en" else "エラー")
+        done_label = "Analysis complete" if lang == "en" else "解析完了"
+        self.log_queue.put(("progress", (100.0, done_label)))
+        self.log_queue.put(("done", None))
+
+    def _clear_rows(self):
+        for child in self.rows_frame.winfo_children():
+            child.destroy()
+        self.results = []
+        self.rows = []
+        self.preview_cache = {}
+        self.save_btn.config(state="disabled")
+
+    def _on_rows_configure(self, event=None):
+        height = max(self.rows_frame.winfo_reqheight(),
+                     self.canvas.winfo_height())
+        width = max(self.rows_frame.winfo_reqwidth(),
+                    self.canvas.winfo_width())
+        self.canvas.itemconfigure(self.rows_window, height=height,
+                                  width=width)
+        self.canvas.configure(scrollregion=(0, 0, width, height))
+
+    def _add_result_rows(self, analysis, selections=None):
+        if not self.results:
+            self.canvas.yview_moveto(0)
+            if getattr(self, "empty_label", None) is not None:
+                self.empty_label.destroy()
+                self.empty_label = None
+        result_index = len(self.results)
+        self.results.append(analysis)
+        name = analysis["input_path"].name
+        ttk.Label(self.rows_frame,
+                  text=self.t("segments_count", name=name,
+                              count=len(analysis["segments"])),
+                  font=("", 10, "bold")).pack(anchor="w", padx=10,
+                                              pady=(4, 2))
+        if not analysis["segments"]:
+            ttk.Label(self.rows_frame, text=self.t("no_segments")).pack(
+                anchor="w", padx=24)
+            return
+        sec = self.t("sec")
+        for seg_index, (a, b, pk) in enumerate(analysis["segments"]):
+            row = tk.Frame(self.rows_frame)
+            row.pack(fill="x", padx=10, pady=2)
+            selected = True
+            if selections is not None:
+                selected = selections.get((result_index, seg_index), True)
+            var = tk.BooleanVar(value=selected)
+            ttk.Checkbutton(row, variable=var).pack(side="left")
+            ttk.Label(row, width=30, anchor="w",
+                      text=f"#{seg_index + 1:02d}  {a:.2f}-{b:.2f}{sec} "
+                           f"({b - a:.2f}{sec})").pack(side="left")
+            audio, _ca, _cb = segment_audio(analysis, seg_index)
+            wave = tk.Canvas(row, width=WAVE_WIDTH, height=WAVE_HEIGHT,
+                             bg="white", highlightthickness=1,
+                             highlightbackground="#cccccc",
+                             cursor="hand2")
+            peaks = waveform_peaks(audio, points=WAVE_WIDTH // 2)
+            for x, p in enumerate(peaks):
+                h = max(1, int(p * (WAVE_HEIGHT // 2 - 2)))
+                wave.create_line(x * 2, WAVE_HEIGHT // 2 - h,
+                                 x * 2, WAVE_HEIGHT // 2 + h,
+                                 fill="#3366cc")
+            playhead = wave.create_line(
+                0, 0, 0, WAVE_HEIGHT, fill="#e03131", width=2,
+                state="hidden")
+            wave.pack(side="left", padx=6)
+            wave.bind("<Button-1>",
+                      lambda e, r=result_index, s=seg_index:
+                      self._waveform_click(r, s, e))
+            wave.bind("<B1-Motion>",
+                      lambda e, r=result_index, s=seg_index:
+                      self._waveform_drag(r, s, e))
+            play_btn = ttk.Button(
+                row, text=self.t("play"), width=6,
+                command=lambda r=result_index, s=seg_index:
+                self._toggle_preview(r, s))
+            play_btn.pack(side="left")
+            self.rows.append({"result": result_index,
+                              "segment": seg_index, "var": var,
+                              "wave": wave, "playhead": playhead,
+                              "play_btn": play_btn})
+        self.save_btn.config(state="normal")
+        threading.Thread(target=self._prepare_previews,
+                         args=(result_index,), daemon=True).start()
+
+    def _set_all_rows(self, value):
+        for row in self.rows:
+            row["var"].set(value)
+
+    def _find_row(self, result_index, seg_index):
+        for row in self.rows:
+            if row["result"] == result_index and row["segment"] == seg_index:
+                return row
+        return None
+
+    def _preview_key(self, result_index, seg_index):
+        return (result_index, seg_index, self.normalize.get(),
+                self.balance.get(),
+                round(self.vars["fade_in"][0].get(), 2),
+                round(self.vars["fade_out"][0].get(), 2))
+
+    def _segment_duration(self, analysis, seg_index):
+        a, b, _pk = analysis["segments"][seg_index]
+        pad = analysis["params"]["pad"]
+        return min(analysis["duration"], b + pad) - max(0.0, a - pad)
+
+    def _render_preview(self, result_index, seg_index, key):
+        _r, _s, normalize, balance, fade_in, fade_out = key
+        analysis = self.results[result_index]
+        audio, ca, _cb = segment_audio(analysis, seg_index)
+        if balance:
+            a, b, _pk = analysis["segments"][seg_index]
+            core = slice(int((a - ca) * SR), int((b - ca) * SR))
+            audio = balance_stereo(audio, core)
+        if normalize:
+            a, b, _pk = analysis["segments"][seg_index]
+            core = slice(int((a - ca) * SR), int((b - ca) * SR))
+            gain = normalize_gain_db(audio, core)
+            audio = audio * (10 ** (gain / 20.0))
+        audio = apply_fades(audio, fade_in, fade_out)
+        PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+        path = PREVIEW_DIR / (
+            f"preview_{result_index}_{seg_index}_"
+            f"{int(normalize)}_{int(balance)}_"
+            f"{fade_in}_{fade_out}.wav")
+        write_wav(path, audio)
+        self.preview_cache[key] = path
+        return path
+
+    def _prepare_previews(self, result_index):
+        if result_index >= len(self.results):
+            return
+        analysis = self.results[result_index]
+        for seg_index in range(len(analysis["segments"])):
+            key = self._preview_key(result_index, seg_index)
+            if key not in self.preview_cache:
+                try:
+                    self._render_preview(result_index, seg_index, key)
+                except Exception:
+                    pass
+
+    def _toggle_preview(self, result_index, seg_index):
+        if (self.playing and self.playing["result"] == result_index
+                and self.playing["segment"] == seg_index):
+            self._stop_preview()
+            return
+        self._preview(result_index, seg_index, offset=0.0)
+
+    def _waveform_click(self, result_index, seg_index, event):
+        frac = max(0.0, min(1.0, event.x / WAVE_WIDTH))
+        analysis = self.results[result_index]
+        offset = frac * self._segment_duration(analysis, seg_index)
+        if (self.playing and self.playing["result"] == result_index
+                and self.playing["segment"] == seg_index):
+            self._seek_to(offset)
+        else:
+            self._preview(result_index, seg_index, offset=offset)
+
+    def _waveform_drag(self, result_index, seg_index, event):
+        if (self.playing and self.playing["result"] == result_index
+                and self.playing["segment"] == seg_index):
+            frac = max(0.0, min(1.0, event.x / WAVE_WIDTH))
+            analysis = self.results[result_index]
+            self._seek_to(frac * self._segment_duration(analysis, seg_index))
+
+    def _preview(self, result_index, seg_index, offset=0.0):
+        self._stop_preview()
+        key = self._preview_key(result_index, seg_index)
+        analysis = self.results[result_index]
+        duration = self._segment_duration(analysis, seg_index)
+        path = self.preview_cache.get(key)
+        if path is not None and path.exists():
+            self._play(path, duration, result_index, seg_index, offset)
+            return
+
+        def worker():
+            try:
+                rendered = self._render_preview(result_index, seg_index, key)
+                self.log_queue.put(
+                    ("play", (rendered, duration, result_index,
+                              seg_index, offset)))
+            except Exception as e:
+                self.log_queue.put(
+                    ("log", self.t("preview_error", e=e)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _mci(self, command):
+        import ctypes
+        buf = ctypes.create_unicode_buffer(256)
+        ctypes.windll.winmm.mciSendStringW(command, buf, 256, None)
+        return buf.value
+
+    def _play(self, path, duration, result_index, seg_index, offset=0.0):
+        self.playing = {"path": Path(path), "duration": duration,
+                        "result": result_index, "segment": seg_index,
+                        "offset": offset, "started": time.monotonic()}
+        row = self._find_row(result_index, seg_index)
+        if row:
+            row["play_btn"].config(text=self.t("stop"))
+            row["wave"].itemconfig(row["playhead"], state="normal")
+        self._move_playhead(offset)
+        if os.name == "nt":
+            try:
+                if self._mci_open:
+                    self._mci("close preview")
+                if '"' in str(path):
+                    raise ValueError("invalid preview path")
+                self._mci(f'open "{path}" type waveaudio alias preview')
+                self._mci("set preview time format milliseconds")
+                self._mci_open = True
+                self._mci(f"play preview from {int(offset * 1000)}")
+                return
+            except Exception:
+                self._mci_open = False
+                winsound.PlaySound(str(path), winsound.SND_FILENAME
+                                   | winsound.SND_ASYNC)
+        else:
+            self._start_external_player(path, offset)
+
+    def _start_external_player(self, path, offset):
+        if self.preview_proc and self.preview_proc.poll() is None:
+            self.preview_proc.terminate()
+        self.preview_proc = None
+        for cmd in (["ffplay", "-nodisp", "-autoexit", "-loglevel",
+                     "quiet", "-ss", f"{offset:.3f}", str(path)],
+                    ["aplay", "-q", str(path)]):
+            try:
+                self.preview_proc = subprocess.Popen(
+                    cmd, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, **NO_WINDOW)
+                break
+            except FileNotFoundError:
+                continue
+
+    def _playback_position(self):
+        if not self.playing:
+            return 0.0
+        if os.name == "nt" and self._mci_open:
+            try:
+                return int(self._mci("status preview position")) / 1000.0
+            except Exception:
+                pass
+        return self.playing["offset"] + (
+            time.monotonic() - self.playing["started"])
+
+    def _seek_to(self, seconds):
+        if not self.playing:
+            return
+        seconds = max(0.0, min(seconds, self.playing["duration"]))
+        self.playing["offset"] = seconds
+        self.playing["started"] = time.monotonic()
+        if os.name == "nt" and self._mci_open:
+            self._mci(f"play preview from {int(seconds * 1000)}")
+        elif os.name != "nt":
+            self._start_external_player(self.playing["path"], seconds)
+        self._move_playhead(seconds)
+
+    def _move_playhead(self, pos):
+        if not self.playing:
+            return
+        row = self._find_row(self.playing["result"],
+                             self.playing["segment"])
+        if not row:
+            return
+        duration = self.playing["duration"] or 1.0
+        x = max(0.0, min(1.0, pos / duration)) * WAVE_WIDTH
+        row["wave"].coords(row["playhead"], x, 0, x, WAVE_HEIGHT)
+        row["wave"].itemconfig(row["playhead"], state="normal")
+
+    def _update_playback(self):
+        if self.playing:
+            pos = self._playback_position()
+            if pos >= self.playing["duration"]:
+                self._stop_preview()
+            else:
+                self._move_playhead(pos)
+        self.root.after(60, self._update_playback)
+
+    def _stop_preview(self):
+        if os.name == "nt":
+            try:
+                if self._mci_open:
+                    self._mci("stop preview")
+                    self._mci("close preview")
+                    self._mci_open = False
+                winsound.PlaySound(None, winsound.SND_PURGE)
+            except Exception:
+                pass
+        if self.preview_proc and self.preview_proc.poll() is None:
+            self.preview_proc.terminate()
+        self.preview_proc = None
+        if self.playing:
+            row = self._find_row(self.playing["result"],
+                                 self.playing["segment"])
+            if row:
+                row["play_btn"].config(text=self.t("play"))
+                row["wave"].itemconfig(row["playhead"], state="hidden")
+        self.playing = None
+
+    def _start_save(self):
+        if self.busy:
+            return
+        selected = {}
+        for row in self.rows:
+            if row["var"].get():
+                selected.setdefault(row["result"], []).append(row["segment"])
+        if not selected:
+            messagebox.showinfo("FartSplitter", self.t("no_selection"))
+            return
+        formats = tuple(fmt for fmt, var in self.format_vars.items()
+                        if var.get())
+        if not formats:
+            messagebox.showinfo("FartSplitter", self.t("no_format"))
+            return
+        self._stop_preview()
+        self._set_busy(True)
+        threading.Thread(
+            target=self._save_worker,
+            args=(selected, formats, self.normalize.get(),
+                  self.include_full.get(),
+                  self.vars["fade_in"][0].get(),
+                  self.vars["fade_out"][0].get(), self.lang,
+                  self.merge.get(),
+                  self.output_dir.get().strip()),
+            daemon=True).start()
+
+    def _save_worker(self, selected, formats, normalize, include_full,
+                     fade_in, fade_out, lang,
+                     merge=False, output_dir=""):
+        base_outdir = (Path(output_dir) if output_dir
+                       else DEFAULT_OUTPUT_DIR)
+        base_outdir.mkdir(parents=True, exist_ok=True)
+        total = max(1, sum(len(v) for v in selected.values()))
+        done = 0
+        for result_index, indices in selected.items():
+            analysis = self.results[result_index]
+            self.log_queue.put(
+                ("log", "\n" + STRINGS[lang]["saving"].format(
+                    name=analysis["input_path"].name,
+                    count=len(indices))))
+            try:
+                def progress(frac, label, done=done, indices=indices):
+                    pct = (done + frac * len(indices)) / total * 100
+                    self.log_queue.put(("progress", (pct, label)))
+
+                file_outdir = (
+                    base_outdir if merge else
+                    base_outdir
+                    / (analysis["input_path"].stem + "_farts"))
+                export_segments(
+                    analysis, indices,
+                    outdir=file_outdir, formats=formats,
+                    normalize=normalize, balance=self.balance.get(),
+                    include_full=include_full,
+                    fade_in=fade_in, fade_out=fade_out,
+                    log=lambda m: self.log_queue.put(("log", str(m))),
+                    progress=progress, lang=lang)
+                done += len(indices)
+                self.last_outdir = file_outdir
+            except Exception as e:
+                self.log_queue.put(
+                    ("log", STRINGS[lang]["error_plain"].format(e=e)))
+        done_label = "Save complete" if lang == "en" else "保存完了"
+        self.log_queue.put(("progress", (100.0, done_label)))
+        self.log_queue.put(("done", None))
+
+    def _set_busy(self, busy):
+        self.busy = busy
+        self.analyze_btn.config(
+            state="disabled" if busy or not self.files else "normal")
+        if not busy and self.rows:
+            self.save_btn.config(state="normal")
+
+    def _poll_queue(self):
+        try:
+            while True:
+                kind, payload = self.log_queue.get_nowait()
+                if kind == "log":
+                    self._log(payload)
+                elif kind == "result":
+                    self._add_result_rows(payload)
+                elif kind == "play":
+                    path, duration, r, s, offset = payload
+                    self._play(path, duration, r, s, offset)
+                elif kind == "progress":
+                    pct, label = payload
+                    self.result_heading.config(
+                        text=self.t("results") + "　"
+                        + self.t("progress", pct=pct, label=label))
+                elif kind == "done":
+                    self._set_busy(False)
+                    if self.last_outdir:
+                        self.open_btn.config(state="normal")
+                    self._log(self.t("done"))
+        except queue.Empty:
+            pass
+        self.root.after(80, self._poll_queue)
+
+    def _log(self, msg):
+        self.log.config(state="normal")
+        self.log.insert("end", msg + "\n")
+        self.log.see("end")
+        self.log.config(state="disabled")
+
+    def _open_outdir(self):
+        if not self.last_outdir or not Path(self.last_outdir).is_dir():
+            return
+        if os.name == "nt":
+            os.startfile(self.last_outdir)
+        elif sys.platform == "darwin":
+            subprocess.run(["open", str(self.last_outdir)], **NO_WINDOW)
+        else:
+            subprocess.run(["xdg-open", str(self.last_outdir)], **NO_WINDOW)
+
+    def _load_settings(self):
+        try:
+            data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+            if data.get("settings_version", 1) < 3:
+                return
+            self.lang = data.get("language", "ja")
+            if self.lang not in STRINGS:
+                self.lang = detect_language()
+            self._pending_slider_values = {
+                k: min(max(float(data[k]), lo), hi)
+                for k, lo, hi, _d, _f in SLIDERS
+                if isinstance(data.get(k), (int, float))}
+            self.auto_adjust = tk.BooleanVar(
+                value=bool(data.get("auto_adjust", True)))
+            self.normalize = tk.BooleanVar(
+                value=bool(data.get("normalize", True)))
+            self.balance = tk.BooleanVar(
+                value=bool(data.get("balance", True)))
+            self.include_full = tk.BooleanVar(
+                value=bool(data.get("include_full", False)))
+            self.merge = tk.BooleanVar(
+                value=bool(data.get("merge", False)))
+            output_dir = data.get("output_dir", "")
+            DEFAULT_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+            self.output_dir = tk.StringVar(
+                value=output_dir[:1024]
+                if isinstance(output_dir, str) and output_dir
+                else str(DEFAULT_OUTPUT_DIR))
+            for fmt in AUDIO_FORMATS + VIDEO_FORMATS:
+                self.format_vars[fmt] = tk.BooleanVar(
+                    value=bool(data.get(f"fmt_{fmt}", fmt == "wav")))
+        except Exception:
+            pass
+
+    def _on_close(self):
+        self._stop_preview()
+        try:
+            data = {key: var.get() for key, (var, _fmt) in self.vars.items()}
+            data.update({"settings_version": SETTINGS_VERSION,
+                         "language": self.lang,
+                         "auto_adjust": self.auto_adjust.get(),
+                         "normalize": self.normalize.get(),
+                         "balance": self.balance.get(),
+                         "include_full": self.include_full.get(),
+                         "merge": self.merge.get(),
+                         "output_dir": self.output_dir.get()})
+            for fmt, var in self.format_vars.items():
+                data[f"fmt_{fmt}"] = var.get()
+            SETTINGS_PATH.write_text(json.dumps(data), encoding="utf-8")
+        except Exception:
+            pass
+        self.root.destroy()
+
+def main():
+    root = TkinterDnD.Tk() if HAS_DND else tk.Tk()
+    app = App(root)
+    pending = getattr(app, "_pending_slider_values", {})
+    for key, value in pending.items():
+        if key in app.vars:
+            app.vars[key][0].set(value)
+            app._refresh_value(key)
+    if not HAS_DND:
+        app._log(app.t("no_dnd"))
+    root.mainloop()
+
+if __name__ == "__main__":
+    main()
