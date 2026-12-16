@@ -16,7 +16,7 @@
 - **出力音量を統一**: 区間ごとの音量差をそろえます。
 - **左右から同じ音が聞こえるようにする**
 - **複数ファイルの書き出しを1つのフォルダにまとめる**: ファイル別フォルダを作らず、同じフォルダへ直接保存します。
-- **言語**: 日本語／English を切り替えられます。
+- **言語**: 日本語／English／한국어 を切り替えられます。
 
 ## 保存形式
 
@@ -56,7 +56,7 @@ A Windows tool that removes ambient noise from video/audio files and automatical
 - **Normalize output volume**: evens out volume differences between segments.
 - **Make left and right channels identical**
 - **Put exports from multiple files into one folder**
-- **Language**: switch between Japanese and English.
+- **Language**: switch between Japanese, English, and Korean.
 
 ## Save formats
 
@@ -75,3 +75,43 @@ A Windows tool that removes ambient noise from video/audio files and automatical
 - The author is not responsible for any damage caused by using this tool. Use at your own risk.
 - All processing is local. No network, telemetry, or auto-updates.
 - The exe is not code-signed, so Windows SmartScreen may warn on first run.
+
+---
+
+# FartSplitter
+
+동영상·오디오 파일에서 환경음을 제거하고, 소리 구간별로 자동 분할하는 Windows용 도구입니다.
+
+## 사용법
+
+1. 배포 zip을 압축 해제하고 `FartSplitter.exe`를 실행합니다.
+2. 파일을 드래그 앤 드롭하거나 입력란을 클릭해 선택합니다. 여러 파일에 대응합니다.
+3. 필요에 따라 설정을 바꾸고 "분석"을 누릅니다.
+4. 분석 결과에서 저장할 구간에 체크하고, 파형을 클릭해 미리보기 재생으로 확인할 수 있습니다.
+5. 저장 형식을 고르고 "선택한 항목 저장"을 누릅니다. 출력 폴더의 기본값은 exe와 같은 위치의 `output` 폴더입니다.
+
+## 주요 설정
+
+- **자동 조정**: 파일별로 음량을 분석해 설정을 자동으로 정합니다.
+- **출력 음량 통일**: 구간별 음량 차이를 맞춥니다.
+- **왼쪽과 오른쪽에서 같은 소리가 나게 하기**
+- **여러 파일의 출력을 하나의 폴더에 모으기**: 파일별 폴더를 만들지 않고 같은 폴더에 직접 저장합니다.
+- **언어**: 日本語／English／한국어 를 전환할 수 있습니다.
+
+## 저장 형식
+
+- 오디오: WAV / MP3 / FLAC / OGG / M4A
+- 동영상: MP4 / MKV / MOV / WebM (동영상 파일인 경우에만)
+
+## 라이선스
+
+- 본체: [LICENSE](LICENSE) 참조
+- 동봉된 제3자 컴포넌트: [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) 참조
+
+## 주의
+
+- 본 도구는 방귀 동영상·방귀 오디오 처리를 상정합니다. 그 외 용도에서의 동작은 보장하지 않습니다.
+- 재배포는 금지합니다. 배포는 공식 배포 페이지에서 해 주세요.
+- 본 도구 사용으로 발생한 손해에 대해 제작자는 책임지지 않습니다. 자기 책임으로 사용해 주세요.
+- 처리는 모두 로컬에서 이루어집니다. 통신·텔레메트리·자동 업데이트는 없습니다.
+- exe는 코드 서명되어 있지 않아 첫 실행 시 Windows SmartScreen 경고가 표시될 수 있습니다.

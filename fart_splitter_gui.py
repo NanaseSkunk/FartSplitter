@@ -166,6 +166,64 @@ STRINGS = {
         "no_selection": "No segments are selected.",
         "no_format": "Select at least one save format.",
     },
+    "ko": {
+        "drop": "동영상·오디오 파일을 여기에 드래그 앤 드롭\n"
+                "(여러 파일 가능 / 클릭하여 선택)",
+        "drop_no_dnd": "클릭하여 동영상·오디오 파일 선택",
+        "language": "언어 / Language",
+        "input_files": "입력 파일",
+        "add": "추가", "remove": "선택 삭제", "clear": "지우기",
+        "settings": "분석·출력 설정",
+        "sensitivity": "감도",
+        "denoise_strength": "노이즈 제거 강도",
+        "outside_attenuation_db": "구간 바깥 소리 낮추기",
+        "merge_gap": "병합 간격",
+        "pad": "앞뒤 여백",
+        "tip_sensitivity": "구간을 얼마나 쉽게 감지할지입니다. 높일수록 "
+                           "작은 소리도 구간으로 잡습니다. (자동 조정 대상)",
+        "tip_denoise_strength": "환경음을 얼마나 강하게 제거할지입니다. "
+                                "너무 강하면 대상 소리도 약해집니다. "
+                                "(자동 조정 대상)",
+        "tip_outside_attenuation_db": "구간 바깥의 소리를 얼마나 낮출지"
+                                      "입니다. 구간 안 소리에는 영향을 주지 "
+                                      "않습니다. (자동 조정 대상)",
+        "tip_merge_gap": "이 시간 이내의 간격은 같은 구간으로 취급됩니다",
+        "tip_pad": "저장할 구간 앞뒤에 붙이는 여백의 길이입니다.",
+        "tip_fade_in": "구간 시작을 부드럽게 올리는 길이입니다.",
+        "tip_fade_out": "구간 끝을 부드럽게 사라지게 하는 길이입니다.",
+        "fade_in": "페이드 인", "fade_out": "페이드 아웃",
+        "sec": "초",
+        "auto_adjust": "파일별로 음량을 분석해 설정을 자동 조정",
+        "normalize": "출력 음량을 자동으로 통일",
+        "balance": "왼쪽과 오른쪽에서 같은 소리가 나게 하기",
+        "formats": "저장 형식 (복수 선택 가능)",
+        "audio": "오디오:", "video": "동영상:",
+        "include_full": "전체 노이즈 제거 오디오도 저장 (선택한 형식으로 출력)",
+        "merge": "여러 파일의 출력을 하나의 폴더에 모으기",
+        "output_dir": "출력 폴더",
+        "browse": "찾아보기…",
+        "choose_output_title": "출력 폴더 선택",
+        "analyze": "분석", "save_selected": "선택한 항목 저장",
+        "select_all": "모두 선택", "select_none": "모두 해제",
+        "open_folder": "출력 폴더 열기",
+        "results": "분석 결과 (저장할 구간을 선택하세요)",
+        "progress": "진행 상황: {pct:.0f}% ({label})",
+        "empty": "파일을 추가하고 \"분석\"을 눌러 주세요.",
+        "segments_count": "{name} ({count}개 구간)",
+        "no_segments": "구간이 감지되지 않았습니다. 감도를 높여 "
+                       "다시 분석해 주세요.",
+        "play": "재생", "stop": "정지",
+        "ready": "준비 완료. 동영상·오디오 파일을 추가해 주세요.",
+        "no_dnd": "tkinterdnd2가 없어 드래그 앤 드롭이 비활성화되어 있습니다.",
+        "error": "오류: {name}: {e}", "error_plain": "오류: {e}",
+        "preview_error": "미리보기 생성 오류: {e}",
+        "done": "처리가 완료되었습니다.",
+        "saving": "=== 저장: {name} ({count}개 구간) ===",
+        "choose_title": "동영상·오디오 파일 선택",
+        "file_types": "동영상·오디오 파일", "all_files": "모든 파일",
+        "no_selection": "저장할 구간이 선택되지 않았습니다.",
+        "no_format": "저장 형식을 선택해 주세요.",
+    },
 }
 
 SLIDERS = [
@@ -182,7 +240,7 @@ ANALYZE_KEYS = ["sensitivity", "denoise_strength",
                 "outside_attenuation_db", "merge_gap", "pad"]
 AUDIO_FORMATS = ["wav", "mp3", "flac", "ogg", "m4a"]
 VIDEO_FORMATS = ["mp4", "mkv", "mov", "webm"]
-LANGUAGES = {"日本語": "ja", "English": "en"}
+LANGUAGES = {"日本語": "ja", "English": "en", "한국어": "ko"}
 
 def detect_language():
     """初回起動時の表示言語。日本語環境なら日本語、それ以外は英語。"""
@@ -198,6 +256,8 @@ def detect_language():
         low = cand.lower()
         if low.startswith("ja") or "japanese" in low:
             return "ja"
+        if low.startswith("ko") or "korean" in low:
+            return "ko"
         if low:
             return "en"
     return "ja"
@@ -244,7 +304,7 @@ class Tooltip:
 class App:
     def __init__(self, root):
         self.root = root
-        root.title("FartSplitter v1.0.0")
+        root.title("FartSplitter v1.0.1")
         root.geometry("1220x840")
         root.minsize(980, 660)
         self.lang = detect_language()
@@ -612,8 +672,8 @@ class App:
                 self.log_queue.put(
                     ("log", STRINGS[lang]["error"].format(
                         name=path.name, e=e)))
-                progress(1.0, "Error" if lang == "en" else "エラー")
-        done_label = "Analysis complete" if lang == "en" else "解析完了"
+                progress(1.0, {"en": "Error", "ko": "오류"}.get(lang, "エラー"))
+        done_label = {"en": "Analysis complete", "ko": "분석 완료"}.get(lang, "解析完了")
         self.log_queue.put(("progress", (100.0, done_label)))
         self.log_queue.put(("done", None))
 
@@ -976,7 +1036,7 @@ class App:
             except Exception as e:
                 self.log_queue.put(
                     ("log", STRINGS[lang]["error_plain"].format(e=e)))
-        done_label = "Save complete" if lang == "en" else "保存完了"
+        done_label = {"en": "Save complete", "ko": "저장 완료"}.get(lang, "保存完了")
         self.log_queue.put(("progress", (100.0, done_label)))
         self.log_queue.put(("done", None))
 

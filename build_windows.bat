@@ -66,7 +66,7 @@ python -m PyInstaller --noconfirm --onedir --distpath . --windowed --noupx --nam
 if errorlevel 1 goto fail
 
 echo === Assembling release package ===
-set REL=release\FartSplitter-v1.0.0
+set REL=release\FartSplitter-v1.0.1
 if exist release rmdir /s /q release
 mkdir %REL%
 xcopy /e /i /q FartSplitter %REL% >nul
@@ -76,7 +76,7 @@ mkdir %REL%\output
 mkdir %REL%\licenses
 powershell -NoProfile -Command "Get-ChildItem -Recurse ffmpeg_extract -Include 'LICENSE*','COPYING*' -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName ('%REL%\licenses\ffmpeg_' + $_.Name) -Force }"
 powershell -NoProfile -Command "$h=(Get-FileHash '%REL%\FartSplitter.exe' -Algorithm SHA256).Hash.ToLower(); Set-Content -Encoding ascii '%REL%\SHA256SUMS.txt' ($h + '  FartSplitter.exe')"
-powershell -NoProfile -Command "Compress-Archive -Force -Path 'release\FartSplitter-v1.0.0' -DestinationPath 'release\FartSplitter-v1.0.0-windows.zip'"
+powershell -NoProfile -Command "Compress-Archive -Force -Path 'release\FartSplitter-v1.0.1' -DestinationPath 'release\FartSplitter-v1.0.1-windows.zip'"
 
 if exist build rmdir /s /q build
 
@@ -84,7 +84,7 @@ echo.
 echo ============================================================
 echo  Done.
 echo  For yourself:  FartSplitter\FartSplitter.exe
-echo  For sharing:   release\FartSplitter-v1.0.0-windows.zip
+echo  For sharing:   release\FartSplitter-v1.0.1-windows.zip
 echo  NOTE: the exe is unsigned, so SmartScreen may warn on
 echo  first launch. If Defender warns, choose "More info"
 echo  then "Run anyway".

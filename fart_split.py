@@ -79,6 +79,28 @@ MESSAGES = {
         "finishing": "Finishing analysis", "analyzed": "Analysis complete",
         "saving": "Saving", "saved_done": "Save complete",
     },
+    "ko": {
+        "load_error": "파일을 불러오지 못했습니다. 지원하지 않는 형식이거나 "
+                      "파일이 손상되었을 수 있습니다.",
+        "audio_load_error": "오디오를 불러오지 못했습니다. 지원하지 않는 "
+                            "형식이거나 파일이 손상되었을 수 있습니다.",
+        "not_found": "입력 파일을 찾을 수 없습니다: {path}",
+        "no_audio": "오디오 트랙이 포함되어 있지 않습니다.",
+        "auto": "자동 조정: 감도 {sens:+.0f}dB / 노이즈 제거 {denoise:.1f} / "
+                "구간 바깥 감쇠 {outside:.0f}dB (SNR {snr}dB)",
+        "summary": "길이 {dur:.1f}초 / 노이즈 플로어 {floor}dB / "
+                   "감지 구간 {count}개",
+        "segment": "  #{i:02d} {a:6.2f}-{b:6.2f}초 ({d:5.2f}초) "
+                   "피크 {peak:.1f}dB",
+        "ambient": "환경음 {ab} -> {aa}dB / 구간 안 {sb} -> {sa}dB",
+        "saved": "저장: {name} ({formats})",
+        "none": "없음",
+        "output": "출력 위치: {outdir}",
+        "loading": "불러오는 중", "volume": "음량 분석 중",
+        "detecting": "구간 감지 중", "denoising": "노이즈 제거 중",
+        "finishing": "분석 마무리 중", "analyzed": "분석 완료",
+        "saving": "저장 중", "saved_done": "저장 완료",
+    },
 }
 
 def msg(lang, key, **kw):
@@ -808,7 +830,7 @@ def main() -> int:
                     help="フェードイン(秒)")
     ap.add_argument("--fade-out", type=float, default=0.30,
                     help="フェードアウト(秒)")
-    ap.add_argument("--lang", choices=["ja", "en"], default="ja",
+    ap.add_argument("--lang", choices=["ja", "en", "ko"], default="ja",
                     help="表示言語 / display language")
     args = ap.parse_args()
     status = 0
