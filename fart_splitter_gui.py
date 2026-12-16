@@ -12,7 +12,7 @@ import threading
 import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 try:
     from tkinterdnd2 import DND_FILES, TkinterDnD
@@ -323,11 +323,27 @@ class App:
         self._mci_open = False
         self._set_window_icon()
         self._load_settings()
+        self._apply_font()
         self._build_ui()
         self._apply_auto_state()
         root.after(80, self._poll_queue)
         root.after(60, self._update_playback)
         root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _apply_font(self):
+        if os.name != "nt":
+            return
+        family = {"ja": "Yu Gothic UI", "ko": "Malgun Gothic"}.get(
+            self.lang, "Segoe UI")
+        for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont",
+                     "TkHeadingFont"):
+            try:
+                tkfont.nametofont(name).configure(family=family, size=9,
+                                                  weight="normal")
+            except tk.TclError:
+                pass
+        style = ttk.Style(self.root)
+        style.configure(".", font=(family, 9))
 
     def _set_window_icon(self):
         """タスクバー等にTk標準の羽アイコンではなく専用アイコンを出す。"""
@@ -493,7 +509,7 @@ class App:
             state="normal" if self.files and not self.busy else "disabled")
         self.analyze_btn.pack(fill="x", padx=7, pady=6)
 
-        log_font = ("Yu Gothic UI", 9, "normal") if os.name == "nt" \
+        log_font = ({"ja": "Yu Gothic UI", "ko": "Malgun Gothic"}.get(self.lang, "Segoe UI"), 9, "normal") if os.name == "nt" \
             else ("", 9, "normal")
         self.log = tk.Text(left, height=7, state="disabled", font=log_font)
         self.log.pack(fill="both", expand=True, **pad)
@@ -566,6 +582,7 @@ class App:
         new_lang = LANGUAGES.get(self.lang_var.get(), "ja")
         if new_lang != self.lang:
             self.lang = new_lang
+            self._apply_font()
             self._rebuild_ui()
 
     def _on_mousewheel(self, event):
