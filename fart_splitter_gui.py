@@ -409,26 +409,17 @@ class App:
         ttk.Label(lang_row, text=self.t("language")).pack(side="left")
         self.lang_var = tk.StringVar(
             value=[k for k, v in LANGUAGES.items() if v == self.lang][0])
-        lang_fonts = {"ja": "Yu Gothic UI", "en": "Segoe UI",
-                      "ko": "Malgun Gothic"}
-        lang_btn = ttk.Menubutton(lang_row, text=self.lang_var.get(),
-                                  width=12)
-        lang_menu = tk.Menu(lang_btn, tearoff=0)
-        for label, code in LANGUAGES.items():
-            font = (lang_fonts[code], 9, "normal") \
-                if os.name == "nt" else ("", 9, "normal")
-            lang_menu.add_command(
-                label=label, font=font,
-                command=lambda value=label: (
-                    self.lang_var.set(value),
-                    self._on_language_change()))
-        lang_btn.config(menu=lang_menu)
+        lang_box = ttk.Combobox(lang_row, textvariable=self.lang_var,
+                                values=list(LANGUAGES.keys()),
+                                state="readonly", width=12)
         if os.name == "nt":
-            style = ttk.Style(self.root)
-            style.configure("Lang.TMenubutton",
-                            font=(lang_fonts[self.lang], 9, "normal"))
-            lang_btn.config(style="Lang.TMenubutton")
-        lang_btn.pack(side="left", padx=8)
+            lang_box.config(font=self._ui_font(9))
+            lang_box.bind("<Button-1>", lambda _e: self.root.option_add(
+                "*TCombobox*Listbox.font", self._ui_font(9)))
+        lang_box.pack(side="left", padx=8)
+        lang_box.bind("<<ComboboxSelected>>",
+                      lambda _e: self.root.after_idle(
+                          self._on_language_change))
 
         file_frame = ttk.LabelFrame(left, text=self.t("input_files"))
         file_frame.pack(fill="x", **pad)
