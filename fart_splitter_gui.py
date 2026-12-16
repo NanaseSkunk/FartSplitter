@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-"""FartSplitter graphical user interface."""
 
 import json
 import locale
@@ -12,6 +10,8 @@ import threading
 import time
 import tkinter as tk
 from pathlib import Path
+
+import numpy as np
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 try:
@@ -24,7 +24,7 @@ if os.name == "nt":
     import winsound
 
 from fart_split import (SR, analyze_file, apply_fades,
-                        balance_stereo,
+                        balance_stereo, demuffle_audio,
                         export_segments,
                         normalize_gain_db, segment_audio, waveform_peaks,
                         write_wav)
@@ -60,7 +60,7 @@ STRINGS = {
         "settings": "解析・出力設定",
         "sensitivity": "感度",
         "denoise_strength": "ノイズ除去の強さ",
-        "outside_attenuation_db": "区間の外側を下げる量",
+        "outside_attenuation_db": "区間外の音を下げる量",
         "merge_gap": "結合間隔",
         "pad": "前後の余白",
         "tip_sensitivity": "区間の検出のしやすさです。上げるほど小さい音も"
@@ -75,6 +75,8 @@ STRINGS = {
         "tip_fade_in": "区間の冒頭をなめらかに立ち上げる長さです。",
         "tip_fade_out": "区間の終わりをなめらかに消していく長さです。",
         "fade_in": "フェードイン", "fade_out": "フェードアウト",
+        "demuffle": "こもり除去",
+        "tip_demuffle": "こもった音の輪郭を出します。1.0が標準、0で無効です。",
         "sec": "秒",
         "auto_adjust": "ファイルごとに音量を解析して調整を自動設定する",
         "normalize": "出力音量を自動で統一する",
@@ -88,6 +90,9 @@ STRINGS = {
         "choose_output_title": "出力先フォルダを選択",
         "analyze": "解析", "save_selected": "選択した項目を保存",
         "select_all": "すべて選択", "select_none": "すべて解除",
+        "sort": "並び替え", "sort_original": "デフォルト",
+        "sort_duration": "長さ", "sort_loudness": "音の大きさ",
+"sort_asc": "昇順", "sort_desc": "降順",
         "open_folder": "出力フォルダを開く",
         "results": "解析結果（保存する区間を選択してください）",
         "progress": "進行状況: {pct:.0f}%（{label}）",
@@ -117,7 +122,7 @@ STRINGS = {
         "settings": "Analysis / output settings",
         "sensitivity": "Sensitivity",
         "denoise_strength": "Noise reduction strength",
-        "outside_attenuation_db": "Outside attenuation",
+        "outside_attenuation_db": "Lower sound outside segments",
         "merge_gap": "Merge gap",
         "pad": "Padding before / after",
         "tip_sensitivity": "How easily segments are detected. Higher "
@@ -134,6 +139,8 @@ STRINGS = {
         "tip_fade_in": "Length of the fade-in at the start of a segment.",
         "tip_fade_out": "Length of the fade-out at the end of a segment.",
         "fade_in": "Fade in", "fade_out": "Fade out",
+        "demuffle": "Reduce muffled sound",
+        "tip_demuffle": "Brings out the definition of muffled sound. 1.0 is standard, 0 is off.",
         "sec": "s",
         "auto_adjust": "Analyze volume per file and adjust automatically",
         "normalize": "Normalize output volume automatically",
@@ -147,6 +154,10 @@ STRINGS = {
         "choose_output_title": "Select output folder",
         "analyze": "Analyze", "save_selected": "Save selected",
         "select_all": "Select all", "select_none": "Select none",
+        "sort": "Sort", "sort_original": "Default",
+        "sort_duration": "Duration", "sort_loudness": "Loudness",
+"sort_asc": "Ascending",
+        "sort_desc": "Descending",
         "open_folder": "Open output folder",
         "results": "Results (select segments to save)",
         "progress": "Progress: {pct:.0f}% ({label})",
@@ -176,7 +187,7 @@ STRINGS = {
         "settings": "분석·출력 설정",
         "sensitivity": "감도",
         "denoise_strength": "노이즈 제거 강도",
-        "outside_attenuation_db": "구간 바깥 소리 낮추기",
+        "outside_attenuation_db": "구간 밖 소리를 줄이는 양",
         "merge_gap": "병합 간격",
         "pad": "앞뒤 여백",
         "tip_sensitivity": "구간을 얼마나 쉽게 감지할지입니다. 높일수록 "
@@ -192,6 +203,8 @@ STRINGS = {
         "tip_fade_in": "구간 시작을 부드럽게 올리는 길이입니다.",
         "tip_fade_out": "구간 끝을 부드럽게 사라지게 하는 길이입니다.",
         "fade_in": "페이드 인", "fade_out": "페이드 아웃",
+        "demuffle": "먹먹함 제거",
+        "tip_demuffle": "먹먹한 소리의 윤곽을 살립니다. 1.0이 표준, 0이면 꺼집니다.",
         "sec": "초",
         "auto_adjust": "파일별로 음량을 분석해 설정을 자동 조정",
         "normalize": "출력 음량을 자동으로 통일",
@@ -205,6 +218,10 @@ STRINGS = {
         "choose_output_title": "출력 폴더 선택",
         "analyze": "분석", "save_selected": "선택한 항목 저장",
         "select_all": "모두 선택", "select_none": "모두 해제",
+        "sort": "정렬", "sort_original": "기본값",
+        "sort_duration": "길이", "sort_loudness": "소리 크기",
+"sort_asc": "오름차순",
+        "sort_desc": "내림차순",
         "open_folder": "출력 폴더 열기",
         "results": "분석 결과 (저장할 구간을 선택하세요)",
         "progress": "진행 상황: {pct:.0f}% ({label})",
@@ -230,12 +247,14 @@ SLIDERS = [
     ("sensitivity", -10, 10, 0.0, "{:+.0f} dB"),
     ("denoise_strength", 0.0, 2.0, 1.0, "{:.1f}"),
     ("outside_attenuation_db", 0, 20, 10.0, "{:.0f} dB"),
+    ("demuffle", 0.0, 2.0, 1.0, "{:.1f}"),
     ("merge_gap", 0.1, 1.5, 0.45, "{:.2f} {sec}"),
     ("pad", 0.0, 1.0, 0.25, "{:.2f} {sec}"),
     ("fade_in", 0.0, 2.0, 0.05, "{:.2f} {sec}"),
     ("fade_out", 0.0, 2.0, 0.30, "{:.2f} {sec}"),
 ]
-AUTO_KEYS = {"sensitivity", "denoise_strength", "outside_attenuation_db"}
+AUTO_KEYS = {"sensitivity", "denoise_strength",
+             "outside_attenuation_db", "demuffle"}
 ANALYZE_KEYS = ["sensitivity", "denoise_strength",
                 "outside_attenuation_db", "merge_gap", "pad"]
 AUDIO_FORMATS = ["wav", "mp3", "flac", "ogg", "m4a"]
@@ -243,7 +262,6 @@ VIDEO_FORMATS = ["mp4", "mkv", "mov", "webm"]
 LANGUAGES = {"日本語": "ja", "English": "en", "한국어": "ko"}
 
 def detect_language():
-    """初回起動時の表示言語。日本語環境なら日本語、それ以外は英語。"""
     candidates = []
     for var in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
         if os.environ.get(var):
@@ -263,7 +281,6 @@ def detect_language():
     return "ja"
 
 class Tooltip:
-    """カーソルを合わせたときに説明を表示する。"""
 
     def __init__(self, widget, text):
         self.widget = widget
@@ -304,7 +321,7 @@ class Tooltip:
 class App:
     def __init__(self, root):
         self.root = root
-        root.title("FartSplitter v1.0.1")
+        root.title("FartSplitter v1.1.0")
         root.geometry("1220x840")
         root.minsize(980, 660)
         self.lang = detect_language()
@@ -318,6 +335,8 @@ class App:
         self.scales = {}
         self.format_vars = {}
         self.preview_cache = {}
+        self.sort_key = "original"
+        self.sort_desc = False
         self.preview_proc = None
         self.playing = None
         self._mci_open = False
@@ -329,6 +348,13 @@ class App:
         root.after(80, self._poll_queue)
         root.after(60, self._update_playback)
         root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _ui_font(self, size=9):
+        if os.name != "nt":
+            return ("", size, "normal")
+        family = {"ja": "Yu Gothic UI", "ko": "Malgun Gothic"}.get(
+            self.lang, "Segoe UI")
+        return (family, size, "normal")
 
     def _apply_font(self):
         if os.name != "nt":
@@ -346,7 +372,6 @@ class App:
         style.configure(".", font=(family, 9))
 
     def _set_window_icon(self):
-        """タスクバー等にTk標準の羽アイコンではなく専用アイコンを出す。"""
         candidates = []
         meipass = getattr(sys, "_MEIPASS", None)
         if meipass:
@@ -384,11 +409,26 @@ class App:
         ttk.Label(lang_row, text=self.t("language")).pack(side="left")
         self.lang_var = tk.StringVar(
             value=[k for k, v in LANGUAGES.items() if v == self.lang][0])
-        lang_box = ttk.Combobox(lang_row, textvariable=self.lang_var,
-                                values=list(LANGUAGES.keys()),
-                                state="readonly", width=12)
-        lang_box.pack(side="left", padx=8)
-        lang_box.bind("<<ComboboxSelected>>", self._on_language_change)
+        lang_fonts = {"ja": "Yu Gothic UI", "en": "Segoe UI",
+                      "ko": "Malgun Gothic"}
+        lang_btn = ttk.Menubutton(lang_row, text=self.lang_var.get(),
+                                  width=12)
+        lang_menu = tk.Menu(lang_btn, tearoff=0)
+        for label, code in LANGUAGES.items():
+            font = (lang_fonts[code], 9, "normal") \
+                if os.name == "nt" else ("", 9, "normal")
+            lang_menu.add_command(
+                label=label, font=font,
+                command=lambda value=label: (
+                    self.lang_var.set(value),
+                    self._on_language_change()))
+        lang_btn.config(menu=lang_menu)
+        if os.name == "nt":
+            style = ttk.Style(self.root)
+            style.configure("Lang.TMenubutton",
+                            font=(lang_fonts[self.lang], 9, "normal"))
+            lang_btn.config(style="Lang.TMenubutton")
+        lang_btn.pack(side="left", padx=8)
 
         file_frame = ttk.LabelFrame(left, text=self.t("input_files"))
         file_frame.pack(fill="x", **pad)
@@ -396,14 +436,15 @@ class App:
         list_container.pack(side="left", fill="both", expand=True,
                             padx=6, pady=6)
         self.file_list = tk.Listbox(list_container, height=4,
-                                    selectmode="extended")
+                                    selectmode="extended",
+                                    font=self._ui_font(9))
         self.file_list.pack(fill="both", expand=True)
         for path in self.files:
             self.file_list.insert("end", str(path))
         self.drop_hint = tk.Label(
             list_container,
             text=self.t("drop" if HAS_DND else "drop_no_dnd"),
-            font=("", 10), cursor="hand2", bg="white", fg="#555555")
+            font=self._ui_font(10), cursor="hand2", bg="white", fg="#555555")
         self.drop_hint.place(relx=0, rely=0, relwidth=1, relheight=1)
         self.drop_hint.bind("<Button-1>", lambda e: self._choose_files())
         if HAS_DND:
@@ -516,6 +557,33 @@ class App:
 
         self.result_heading = ttk.Label(right, text=self.t("results"))
         self.result_heading.pack(anchor="w", pady=(0, 2))
+        sort_row = tk.Frame(right)
+        sort_row.pack(fill="x", pady=(0, 4))
+        ttk.Label(sort_row, text=self.t("sort")).pack(side="left")
+        self.sort_keys = ["original", "duration", "loudness"]
+        self.sort_var = tk.StringVar(
+            value=self.t("sort_" + self.sort_key))
+        sort_box = ttk.Combobox(
+            sort_row, textvariable=self.sort_var, state="readonly",
+            values=[self.t("sort_" + k) for k in self.sort_keys],
+            width=14)
+        sort_box.pack(side="left", padx=6)
+        sort_box.bind("<<ComboboxSelected>>", self._on_sort_change)
+        if os.name == "nt":
+            sort_box.config(font=self._ui_font(9))
+            sort_box.bind("<Button-1>", lambda _e: self.root.option_add(
+                "*TCombobox*Listbox.font", self._ui_font(9)))
+        self.sort_order_var = tk.StringVar(
+            value=self.t("sort_desc" if self.sort_desc else "sort_asc"))
+        order_box = ttk.Combobox(
+            sort_row, textvariable=self.sort_order_var, state="readonly",
+            values=[self.t("sort_asc"), self.t("sort_desc")], width=10)
+        order_box.pack(side="left")
+        order_box.bind("<<ComboboxSelected>>", self._on_sort_change)
+        if os.name == "nt":
+            order_box.config(font=self._ui_font(9))
+            order_box.bind("<Button-1>", lambda _e: self.root.option_add(
+                "*TCombobox*Listbox.font", self._ui_font(9)))
         self.result_frame = tk.Frame(
             right, highlightthickness=1, highlightbackground="#cccccc")
         self.result_frame.pack(fill="both", expand=True)
@@ -560,7 +628,6 @@ class App:
             result_btns.columnconfigure(col, weight=1)
 
     def _rebuild_ui(self):
-        """言語切替時に状態を保持して画面を作り直す。"""
         self._stop_preview()
         log_text = self.log.get("1.0", "end-1c") if hasattr(self, "log") else ""
         results = self.results
@@ -730,7 +797,21 @@ class App:
                 anchor="w", padx=24)
             return
         sec = self.t("sec")
-        for seg_index, (a, b, pk) in enumerate(analysis["segments"]):
+        order = list(range(len(analysis["segments"])))
+        if self.sort_key != "original":
+            def sort_value(i):
+                a, b, _pk = analysis["segments"][i]
+                if self.sort_key == "duration":
+                    return b - a
+                core = analysis["cleaned"][:, int(a * SR):int(b * SR)]
+                return float(20 * np.log10(
+                    np.sqrt(np.mean(core ** 2)) + 1e-12)) \
+                    if core.size else -120.0
+            order.sort(key=sort_value, reverse=self.sort_desc)
+        elif self.sort_desc:
+            order.reverse()
+        for seg_index in order:
+            a, b, pk = analysis["segments"][seg_index]
             row = tk.Frame(self.rows_frame)
             row.pack(fill="x", padx=10, pady=2)
             selected = True
@@ -775,6 +856,26 @@ class App:
         threading.Thread(target=self._prepare_previews,
                          args=(result_index,), daemon=True).start()
 
+    def _on_sort_change(self, _event=None):
+        labels = {self.t("sort_" + k): k for k in self.sort_keys}
+        self.sort_key = labels.get(self.sort_var.get(), "original")
+        self.sort_desc = self.sort_order_var.get() == self.t("sort_desc")
+        if self.results:
+            self._rebuild_rows()
+
+    def _rebuild_rows(self):
+        self._stop_preview()
+        selections = {(row["result"], row["segment"]): row["var"].get()
+                      for row in self.rows}
+        results = self.results
+        for child in self.rows_frame.winfo_children():
+            child.destroy()
+        self.results = []
+        self.rows = []
+        self.empty_label = None
+        for analysis in results:
+            self._add_result_rows(analysis, selections=selections)
+
     def _set_all_rows(self, value):
         for row in self.rows:
             row["var"].set(value)
@@ -785,11 +886,20 @@ class App:
                 return row
         return None
 
+    def _effective_demuffle(self, analysis):
+        if self.auto_adjust.get():
+            info = analysis.get("auto_adjust") or {}
+            if "demuffle" in info:
+                return float(info["demuffle"])
+        return self.vars["demuffle"][0].get()
+
     def _preview_key(self, result_index, seg_index):
         return (result_index, seg_index, self.normalize.get(),
                 self.balance.get(),
                 round(self.vars["fade_in"][0].get(), 2),
-                round(self.vars["fade_out"][0].get(), 2))
+                round(self.vars["fade_out"][0].get(), 2),
+                round(self._effective_demuffle(
+                    self.results[result_index]), 2))
 
     def _segment_duration(self, analysis, seg_index):
         a, b, _pk = analysis["segments"][seg_index]
@@ -797,13 +907,14 @@ class App:
         return min(analysis["duration"], b + pad) - max(0.0, a - pad)
 
     def _render_preview(self, result_index, seg_index, key):
-        _r, _s, normalize, balance, fade_in, fade_out = key
+        _r, _s, normalize, balance, fade_in, fade_out, demuffle = key
         analysis = self.results[result_index]
         audio, ca, _cb = segment_audio(analysis, seg_index)
         if balance:
             a, b, _pk = analysis["segments"][seg_index]
             core = slice(int((a - ca) * SR), int((b - ca) * SR))
             audio = balance_stereo(audio, core)
+        audio = demuffle_audio(audio, demuffle)
         if normalize:
             a, b, _pk = analysis["segments"][seg_index]
             core = slice(int((a - ca) * SR), int((b - ca) * SR))
@@ -814,7 +925,7 @@ class App:
         path = PREVIEW_DIR / (
             f"preview_{result_index}_{seg_index}_"
             f"{int(normalize)}_{int(balance)}_"
-            f"{fade_in}_{fade_out}.wav")
+            f"{fade_in}_{fade_out}_{demuffle}.wav")
         write_wav(path, audio)
         self.preview_cache[key] = path
         return path
@@ -1046,6 +1157,7 @@ class App:
                     normalize=normalize, balance=self.balance.get(),
                     include_full=include_full,
                     fade_in=fade_in, fade_out=fade_out,
+                    demuffle=self._effective_demuffle(analysis),
                     log=lambda m: self.log_queue.put(("log", str(m))),
                     progress=progress, lang=lang)
                 done += len(indices)

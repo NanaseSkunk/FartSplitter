@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-"""Audio segment detection, denoising and export core."""
 
 import argparse
 import json
@@ -20,7 +18,6 @@ BAND_LO, BAND_HI = 200, 2500
 TOTAL_LO, TOTAL_HI = 40, 8000
 
 def _find_tool(name: str) -> str:
-    """ffmpeg/ffprobe を探す: 同梱(exe化時) -> スクリプト隣 -> PATH。"""
     exe = name + (".exe" if os.name == "nt" else "")
     candidates = []
     if getattr(sys, "_MEIPASS", None):
@@ -43,6 +40,7 @@ MESSAGES = {
         "no_audio": "音声トラックが含まれていません。",
         "auto": "自動調整: 感度 {sens:+.0f}dB / ノイズ除去 {denoise:.1f} / "
                 "区間外減衰 {outside:.0f}dB (SNR {snr}dB)",
+        "auto_demuffle": "自動調整: こもり除去 {demuffle:.1f}",
         "summary": "長さ {dur:.1f}秒 / ノイズフロア {floor}dB / "
                    "検出区間 {count}件",
         "segment": "  #{i:02d} {a:6.2f}-{b:6.2f}秒 ({d:5.2f}秒) "
@@ -66,6 +64,7 @@ MESSAGES = {
         "auto": "Auto adjust: sensitivity {sens:+.0f}dB / "
                 "denoise {denoise:.1f} / outside attenuation "
                 "{outside:.0f}dB (SNR {snr}dB)",
+        "auto_demuffle": "Auto adjust: muffle reduction {demuffle:.1f}",
         "summary": "Duration {dur:.1f}s / noise floor {floor}dB / "
                    "segments {count}",
         "segment": "  #{i:02d} {a:6.2f}-{b:6.2f}s ({d:5.2f}s) "
@@ -88,6 +87,7 @@ MESSAGES = {
         "no_audio": "오디오 트랙이 포함되어 있지 않습니다.",
         "auto": "자동 조정: 감도 {sens:+.0f}dB / 노이즈 제거 {denoise:.1f} / "
                 "구간 바깥 감쇠 {outside:.0f}dB (SNR {snr}dB)",
+        "auto_demuffle": "자동 조정: 먹먹함 제거 {demuffle:.1f}",
         "summary": "길이 {dur:.1f}초 / 노이즈 플로어 {floor}dB / "
                    "감지 구간 {count}개",
         "segment": "  #{i:02d} {a:6.2f}-{b:6.2f}초 ({d:5.2f}초) "
@@ -142,7 +142,6 @@ def probe(path: Path, lang="ja") -> dict:
         raise ValueError(msg(lang, "load_error")) from None
 
 def decode_audio(path: Path, lang="ja") -> np.ndarray:
-    """ステレオ float32 (2, N) で読み込む。モノラル素材は複製する。"""
     path = _safe_input_path(path)
     try:
         raw = subprocess.check_output(
@@ -160,7 +159,6 @@ def decode_audio(path: Path, lang="ja") -> np.ndarray:
     return x.reshape(-1, 2).T.copy()
 
 def write_wav(path: Path, x: np.ndarray) -> None:
-    """(ch, N) float -> 16bit wav。外部プロセスを使わず直接書く（高速）。"""
     pcm = (np.clip(x, -1.0, 1.0).T * 32767).astype("<i2").tobytes()
     with wave.open(str(path), "wb") as wf:
         wf.setnchannels(x.shape[0])
@@ -187,7 +185,6 @@ VIDEO_FORMATS = {
 }
 
 def write_audio(path: Path, x: np.ndarray, fmt: str) -> None:
-    """音声形式 fmt で書き出す。wavは直接、それ以外はffmpegで変換。"""
     if fmt == "wav":
         write_wav(path, x)
         return
@@ -203,7 +200,6 @@ def write_audio(path: Path, x: np.ndarray, fmt: str) -> None:
 
 def apply_fades(audio: np.ndarray, fade_in: float,
                 fade_out: float) -> np.ndarray:
-    """フェードイン／アウトをコサインカーブで適用する（秒指定）。"""
     n = audio.shape[1]
     if n == 0:
         return audio
@@ -220,7 +216,6 @@ def apply_fades(audio: np.ndarray, fade_in: float,
 _WINDOW = np.hanning(NPERSEG).astype(np.float64)
 
 def stft_np(x: np.ndarray):
-    """(周波数, 時刻, スペクトル) を返す。境界はゼロ埋め。"""
     pad = NPERSEG // 2
     xp = np.concatenate([np.zeros(pad), x, np.zeros(pad)])
     n_frames = 1 + max(0, (len(xp) - NPERSEG) // HOP)
@@ -233,7 +228,6 @@ def stft_np(x: np.ndarray):
     return f, t, Z
 
 def istft_np(Z: np.ndarray, length: int) -> np.ndarray:
-    """stft_np の逆変換。length サンプルに切り取る。"""
     frames = (np.fft.irfft(Z.T, n=NPERSEG, axis=1)
               * np.sqrt((_WINDOW ** 2).sum()) * _WINDOW)
     pad = NPERSEG // 2
@@ -250,13 +244,11 @@ def istft_np(Z: np.ndarray, length: int) -> np.ndarray:
     return y[pad:pad + length]
 
 def median_filter5(x: np.ndarray) -> np.ndarray:
-    """長さ5のメディアンフィルタ（端は最近傍で埋める）。"""
     xp = np.pad(x, 2, mode="edge")
     windows = np.lib.stride_tricks.sliding_window_view(xp, 5)
     return np.median(windows, axis=1)
 
 def box_blur(a: np.ndarray, size=(3, 5)) -> np.ndarray:
-    """2次元のボックスブラー（端は最近傍で埋める）。"""
     out = a
     for axis, k in enumerate(size):
         pad = k // 2
@@ -273,7 +265,6 @@ def box_blur(a: np.ndarray, size=(3, 5)) -> np.ndarray:
     return out
 
 def frame_features(mono: np.ndarray):
-    """フレームごとの (時刻, 帯域音量dB, 帯域比率) を返す。"""
     f, t, Z = stft_np(mono)
     power = np.abs(Z) ** 2
     band = power[(f >= BAND_LO) & (f < BAND_HI)].sum(axis=0)
@@ -286,7 +277,6 @@ def frame_features(mono: np.ndarray):
 
 def detect(t, band_db, ratio, sensitivity=0.0, merge_gap=0.45,
            min_duration=0.15):
-    """Detect segments with hysteresis thresholds."""
     floor = float(np.percentile(band_db, 2))
     start_thr = floor + 15 - sensitivity
     cont_thr = floor + 9 - sensitivity
@@ -335,7 +325,6 @@ def detect(t, band_db, ratio, sensitivity=0.0, merge_gap=0.45,
 
 def denoise(stereo: np.ndarray, segments, duration: float,
             strength: float = 1.0, progress=None) -> np.ndarray:
-    """屁じゃない部分を環境音の見本にしたスペクトルゲート。"""
     out = np.zeros_like(stereo)
     for ch in range(stereo.shape[0]):
         f, t, Z = stft_np(stereo[ch])
@@ -367,12 +356,6 @@ def denoise(stereo: np.ndarray, segments, duration: float,
 
 def attenuate_outside(x: np.ndarray, segments, pad: float,
                       attenuation_db: float) -> np.ndarray:
-    """
-    屁区間(+余白)の外側だけを滑らかに下げる。
-    定常ノイズはスペクトルゲートで消えるが、体の動き等の
-    一過性の環境音は見本と違うため残る。区間外を下げることで
-    屁本体に一切触れずにそちらも抑えられる。
-    """
     if attenuation_db <= 0 or not segments:
         return x
     n = x.shape[1]
@@ -403,11 +386,6 @@ def region_mask(n: int, segments, pad: float, inside: bool) -> np.ndarray:
 
 
 def auto_adjust(band_db: np.ndarray) -> dict:
-    """
-    音量解析に基づく自動調整。
-    ノイズフロアとピークの差(SNR)が大きい録音ほど感度を厳しくし、
-    小さい録音ほど感度を上げて小さい音も拾う。
-    """
     floor = float(np.percentile(band_db, 2))
     peak = float(np.percentile(band_db, 99.5))
     snr = peak - floor
@@ -435,16 +413,31 @@ def auto_adjust(band_db: np.ndarray) -> dict:
             "peak_band_db": round(peak, 1),
             "snr_db": round(snr, 1)}
 
+def auto_demuffle(cleaned: np.ndarray, segments) -> float:
+    if not segments or cleaned.shape[1] == 0:
+        return 1.0
+    mono = cleaned.mean(axis=0)
+    mask = np.zeros(len(mono), dtype=bool)
+    for a, b, _pk in segments:
+        mask[int(a * SR):int(b * SR)] = True
+    seg = mono[mask]
+    if len(seg) < SR // 10:
+        return 1.0
+    freqs = np.fft.rfftfreq(len(seg), 1 / SR)
+    power = np.abs(np.fft.rfft(seg)) ** 2
+    mud = power[(freqs >= 250) & (freqs < 500)].sum()
+    presence = power[(freqs >= 2000) & (freqs < 6000)].sum()
+    if mud <= 0:
+        return 0.0
+    ratio_db = 10 * np.log10(max(presence, 1e-20) / mud)
+    return float(np.clip((-ratio_db - 2) / 10, 0.0, 2.0))
+
+
 def analyze_file(input_path, pad=0.25, merge_gap=0.45, min_duration=0.15,
                  sensitivity=0.0, denoise_strength=1.0,
                  outside_attenuation_db=10.0, no_denoise=False,
                  auto_adjust_enabled=False, log=print,
                  progress=None, lang="ja") -> dict:
-    """
-    1ファイルを解析し、区間とノイズ除去済み音声をメモリ上に返す。
-    保存は export_segments() で行う（GUIの選択保存用）。
-    対応形式は ffmpeg が読み込める動画・音声形式全般。
-    """
     input_path = Path(input_path)
     if not input_path.exists():
         raise FileNotFoundError(msg(lang, "not_found", path=input_path))
@@ -533,6 +526,9 @@ def analyze_file(input_path, pad=0.25, merge_gap=0.45, min_duration=0.15,
                 sb=measure.get("segment_before_db"),
                 sa=measure.get("segment_after_db")))
 
+    if auto_info is not None:
+        auto_info["demuffle"] = round(auto_demuffle(cleaned, segments), 2)
+        log(msg(lang, "auto_demuffle", demuffle=auto_info["demuffle"]))
     if progress:
         progress(1.0, msg(lang, "analyzed"))
     return {"input_path": input_path, "duration": duration,
@@ -548,7 +544,6 @@ def analyze_file(input_path, pad=0.25, merge_gap=0.45, min_duration=0.15,
                        "auto_adjust": auto_adjust_enabled}}
 
 def waveform_peaks(audio: np.ndarray, points: int = 220) -> list:
-    """波形表示用のピーク列 (0.0-1.0) を返す。audio は (ch, N)。"""
     if audio.shape[1] == 0:
         return [0.0] * points
     mono = np.abs(audio).max(axis=0)
@@ -558,7 +553,6 @@ def waveform_peaks(audio: np.ndarray, points: int = 220) -> list:
     return [float((p / top) ** 0.4) for p in peaks]
 
 def segment_audio(analysis: dict, index: int, pad: float = None):
-    """区間 index (0始まり) の音声と (開始, 終了) を返す。"""
     a, b, _pk = analysis["segments"][index]
     if pad is None:
         pad = analysis["params"]["pad"]
@@ -569,7 +563,6 @@ def segment_audio(analysis: dict, index: int, pad: float = None):
 
 def balance_stereo(audio: np.ndarray,
                    core_slice: slice = None) -> np.ndarray:
-    """左右をミックスして両チャンネルから同じ音を出す。"""
     if audio.shape[0] != 2 or audio.shape[1] == 0:
         return audio
     mono = audio.mean(axis=0, keepdims=True)
@@ -580,12 +573,31 @@ def balance_stereo(audio: np.ndarray,
     return mixed
 
 
+def demuffle_audio(audio: np.ndarray, amount: float = 1.0) -> np.ndarray:
+    if amount <= 0 or audio.shape[1] == 0:
+        return audio
+    amount = float(np.clip(amount, 0.0, 2.0))
+    out = np.zeros_like(audio)
+    for ch in range(audio.shape[0]):
+        f, _t, Z = stft_np(audio[ch])
+        lf = np.log2(np.maximum(f, 1.0))
+        gain = np.ones(len(f))
+        gain *= 10 ** (-5 * amount / 20
+                       * np.exp(-((lf - np.log2(350)) ** 2) / 0.7))
+        gain *= 10 ** (7 * amount / 20
+                       * np.exp(-((lf - np.log2(3000)) ** 2) / 1.0))
+        gain *= 10 ** (6 * amount / 20
+                       * (1 / (1 + (6000 / np.maximum(f, 1.0)) ** 2)))
+        gain *= 1 / (1 + (45 / np.maximum(f, 1.0)) ** 4) ** 0.5
+        out[ch] = istft_np(Z * gain[:, None], audio.shape[1])
+    peak = float(np.abs(out).max()) if out.size else 0.0
+    if peak > 0.89:
+        out = out * (0.89 / peak)
+    return out
+
+
 def normalize_gain_db(audio: np.ndarray, core_slice: slice,
                       target_rms_db: float = -18.0) -> float:
-    """
-    区間本体のRMSが目標値になるゲイン(dB)を返す。
-    ゲインは -12〜+18dB に制限し、ピークが -1dBFS を超えないようにする。
-    """
     core = audio[:, core_slice]
     if core.size == 0:
         return 0.0
@@ -600,9 +612,8 @@ def normalize_gain_db(audio: np.ndarray, core_slice: slice,
 def export_segments(analysis: dict, indices, outdir=None,
                     formats=("wav",), normalize=False, balance=False,
                     normalize_target_db=-18.0, include_full=True,
-                    fade_in=0.05, fade_out=0.30, log=print,
+                    fade_in=0.05, fade_out=0.30, demuffle=0.0, log=print,
                     progress=None, lang="ja") -> None:
-    """解析結果から指定区間だけを保存する。"""
     input_path = analysis["input_path"]
     duration = analysis["duration"]
     pad = analysis["params"]["pad"]
@@ -614,7 +625,6 @@ def export_segments(analysis: dict, indices, outdir=None,
     stem = _safe_stem(input_path.stem)
 
     def export_one(name, audio, ca, cb):
-        """1つの音声を選択形式すべてで保存し、保存できた形式を返す。"""
         saved = []
         for fmt in formats:
             target = (outdir / f"{name}.{fmt}").resolve()
@@ -647,6 +657,7 @@ def export_segments(analysis: dict, indices, outdir=None,
 
     if include_full:
         full = balance_stereo(cleaned.copy()) if balance else cleaned.copy()
+        full = demuffle_audio(full, demuffle)
         if normalize and analysis["segments"]:
             mask = region_mask(full.shape[1], analysis["segments"],
                                0.0, inside=True)
@@ -674,6 +685,7 @@ def export_segments(analysis: dict, indices, outdir=None,
         if balance:
             core = slice(int((a - ca) * SR), int((b - ca) * SR))
             audio = balance_stereo(audio, core)
+        audio = demuffle_audio(audio, demuffle)
         if normalize:
             core = slice(int((a - ca) * SR), int((b - ca) * SR))
             gain_db = normalize_gain_db(audio, core, normalize_target_db)
@@ -690,12 +702,13 @@ def export_segments(analysis: dict, indices, outdir=None,
 
 
 def _processed_segment(analysis, index, normalize, target_db,
-                       fade_in, fade_out, balance=False):
+                       fade_in, fade_out, balance=False, demuffle=0.0):
     a, b, _pk = analysis["segments"][index]
     audio, ca, cb = segment_audio(analysis, index)
     if balance:
         core = slice(int((a - ca) * SR), int((b - ca) * SR))
         audio = balance_stereo(audio, core)
+    audio = demuffle_audio(audio, demuffle)
     if normalize:
         core = slice(int((a - ca) * SR), int((b - ca) * SR))
         gain = normalize_gain_db(audio, core, target_db)
@@ -705,12 +718,8 @@ def _processed_segment(analysis, index, normalize, target_db,
 def export_merged(items, outdir, formats=("wav",), normalize=False,
                   normalize_target_db=-18.0, balance=False,
                   fade_in=0.05,
-                  fade_out=0.30, log=print, progress=None, lang="ja",
-                  ) -> None:
-    """複数ファイルの選択区間を1つのファイルにまとめて保存する。
-
-    items: [(analysis, [segment indices]), ...]
-    """
+                  fade_out=0.30, demuffle=0.0, log=print, progress=None,
+                  lang="ja") -> None:
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     audios = []
@@ -723,7 +732,7 @@ def export_merged(items, outdir, formats=("wav",), normalize=False,
                 progress(done / total * 0.8, msg(lang, "saving"))
             audio, ca, cb = _processed_segment(
                 analysis, index, normalize, normalize_target_db,
-                fade_in, fade_out, balance)
+                fade_in, fade_out, balance, demuffle=demuffle)
             audios.append(audio)
             if analysis["has_video"]:
                 video_parts.append((analysis["input_path"], ca, cb, audio))
@@ -746,7 +755,6 @@ def export_merged(items, outdir, formats=("wav",), normalize=False,
     log(msg(lang, "output", outdir=outdir))
 
 def _export_merged_video(parts, out_path, fmt):
-    """区間動画を連結して1本にする（解像度は最初の動画に合わせる）。"""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -785,7 +793,6 @@ def process_file(input_path, outdir=None, pad=0.25, merge_gap=0.45,
                  audio_only=False, auto_adjust_enabled=False,
                  normalize=False, formats=None, fade_in=0.05,
                  fade_out=0.30, log=print, lang="ja") -> dict:
-    """解析して全区間を保存する（コマンドライン用）。"""
     analysis = analyze_file(
         input_path, pad=pad, merge_gap=merge_gap,
         min_duration=min_duration, sensitivity=sensitivity,
