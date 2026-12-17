@@ -93,6 +93,7 @@ STRINGS = {
         "sort": "並び替え", "sort_original": "デフォルト",
         "sort_duration": "長さ", "sort_loudness": "音の大きさ",
 "sort_asc": "昇順", "sort_desc": "降順",
+        "sort_global": "全体で並べる",
         "open_folder": "出力フォルダを開く",
         "results": "解析結果（保存する区間を選択してください）",
         "progress": "進行状況: {pct:.0f}%（{label}）",
@@ -158,6 +159,7 @@ STRINGS = {
         "sort_duration": "Duration", "sort_loudness": "Loudness",
 "sort_asc": "Ascending",
         "sort_desc": "Descending",
+        "sort_global": "Sort across all files",
         "open_folder": "Open output folder",
         "results": "Results (select segments to save)",
         "progress": "Progress: {pct:.0f}% ({label})",
@@ -222,6 +224,7 @@ STRINGS = {
         "sort_duration": "길이", "sort_loudness": "소리 크기",
 "sort_asc": "오름차순",
         "sort_desc": "내림차순",
+        "sort_global": "전체에서 정렬",
         "open_folder": "출력 폴더 열기",
         "results": "분석 결과 (저장할 구간을 선택하세요)",
         "progress": "진행 상황: {pct:.0f}% ({label})",
@@ -321,7 +324,7 @@ class Tooltip:
 class App:
     def __init__(self, root):
         self.root = root
-        root.title("FartSplitter v1.1.0")
+        root.title("FartSplitter v1.1.1")
         root.geometry("1220x840")
         root.minsize(980, 660)
         self.lang = detect_language()
@@ -337,6 +340,7 @@ class App:
         self.preview_cache = {}
         self.sort_key = "original"
         self.sort_desc = False
+        self.sort_global = False
         self.preview_proc = None
         self.playing = None
         self._mci_open = False
@@ -575,6 +579,11 @@ class App:
             order_box.config(font=self._ui_font(9))
             order_box.bind("<Button-1>", lambda _e: self.root.option_add(
                 "*TCombobox*Listbox.font", self._ui_font(9)))
+        self.sort_global_var = tk.BooleanVar(value=self.sort_global)
+        ttk.Checkbutton(sort_row, text=self.t("sort_global"),
+                        variable=self.sort_global_var,
+                        command=self._on_sort_change).pack(
+                            side="left", padx=8)
         self.result_frame = tk.Frame(
             right, highlightthickness=1, highlightbackground="#cccccc")
         self.result_frame.pack(fill="both", expand=True)
@@ -587,7 +596,8 @@ class App:
         self.canvas.bind("<Configure>", self._on_rows_configure)
         self.rows_window = self.canvas.create_window(
             (0, 0), window=self.rows_frame, anchor="nw")
-        self.canvas.configure(yscrollcommand=scrollbar.set)
+        self.canvas.configure(yscrollcommand=scrollbar.set,
+                              yscrollincrement=24)
         self.canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
         self.canvas.bind_all("<MouseWheel>", self._on_mousewheel)
@@ -644,7 +654,14 @@ class App:
             self._rebuild_ui()
 
     def _on_mousewheel(self, event):
-        self.canvas.yview_scroll(int(-event.delta / 120), "units")
+        delta = getattr(event, "delta", 0)
+        if delta == 0:
+            return
+        self._wheel_accum = getattr(self, "_wheel_accum", 0) - delta
+        steps = int(self._wheel_accum / 40)
+        if steps:
+            self._wheel_accum -= steps * 40
+            self.canvas.yview_scroll(steps, "units")
 
     def _refresh_value(self, key):
         var, fmt = self.vars[key]
@@ -769,6 +786,58 @@ class App:
                                   width=width)
         self.canvas.configure(scrollregion=(0, 0, width, height))
 
+    def _sort_value(self, analysis, seg_index):
+        a, b, _pk = analysis["segments"][seg_index]
+        if self.sort_key == "duration":
+            return b - a
+        core = analysis["cleaned"][:, int(a * SR):int(b * SR)]
+        return float(20 * np.log10(
+            np.sqrt(np.mean(core ** 2)) + 1e-12)) if core.size else -120.0
+
+    def _create_row(self, result_index, seg_index, selections=None,
+                    show_name=False):
+        analysis = self.results[result_index]
+        a, b, pk = analysis["segments"][seg_index]
+        sec = self.t("sec")
+        row = tk.Frame(self.rows_frame)
+        row.pack(fill="x", padx=10, pady=2)
+        selected = True
+        if selections is not None:
+            selected = selections.get((result_index, seg_index), True)
+        var = tk.BooleanVar(value=selected)
+        ttk.Checkbutton(row, variable=var).pack(side="left")
+        label = f"#{seg_index + 1:02d}  {a:.2f}-{b:.2f}{sec} ({b - a:.2f}{sec})"
+        if show_name:
+            label = f"{analysis['input_path'].name}  {label}"
+        ttk.Label(row, width=52 if show_name else 30, anchor="w",
+                  text=label).pack(side="left")
+        audio, _ca, _cb = segment_audio(analysis, seg_index)
+        wave = tk.Canvas(row, width=WAVE_WIDTH, height=WAVE_HEIGHT,
+                         bg="white", highlightthickness=1,
+                         highlightbackground="#cccccc", cursor="hand2")
+        peaks = waveform_peaks(audio, points=WAVE_WIDTH // 2)
+        for x, p in enumerate(peaks):
+            h = max(1, int(p * (WAVE_HEIGHT // 2 - 2)))
+            wave.create_line(x * 2, WAVE_HEIGHT // 2 - h,
+                             x * 2, WAVE_HEIGHT // 2 + h, fill="#3366cc")
+        playhead = wave.create_line(0, 0, 0, WAVE_HEIGHT, fill="#e03131",
+                                    width=2, state="hidden")
+        wave.pack(side="left", padx=6)
+        wave.bind("<Button-1>",
+                  lambda e, r=result_index, s=seg_index:
+                  self._waveform_click(r, s, e))
+        wave.bind("<B1-Motion>",
+                  lambda e, r=result_index, s=seg_index:
+                  self._waveform_drag(r, s, e))
+        play_btn = ttk.Button(
+            row, text=self.t("play"), width=6,
+            command=lambda r=result_index, s=seg_index:
+            self._toggle_preview(r, s))
+        play_btn.pack(side="left")
+        self.rows.append({"result": result_index, "segment": seg_index,
+                          "var": var, "wave": wave, "playhead": playhead,
+                          "play_btn": play_btn})
+
     def _add_result_rows(self, analysis, selections=None):
         if not self.results:
             self.canvas.yview_moveto(0)
@@ -787,70 +856,31 @@ class App:
             ttk.Label(self.rows_frame, text=self.t("no_segments")).pack(
                 anchor="w", padx=24)
             return
-        sec = self.t("sec")
         order = list(range(len(analysis["segments"])))
-        if self.sort_key != "original":
-            def sort_value(i):
-                a, b, _pk = analysis["segments"][i]
-                if self.sort_key == "duration":
-                    return b - a
-                core = analysis["cleaned"][:, int(a * SR):int(b * SR)]
-                return float(20 * np.log10(
-                    np.sqrt(np.mean(core ** 2)) + 1e-12)) \
-                    if core.size else -120.0
-            order.sort(key=sort_value, reverse=self.sort_desc)
-        elif self.sort_desc:
+        if self.sort_key != "original" and not self.sort_global:
+            order.sort(key=lambda i: self._sort_value(analysis, i),
+                       reverse=self.sort_desc)
+        elif self.sort_desc and not self.sort_global:
             order.reverse()
         for seg_index in order:
-            a, b, pk = analysis["segments"][seg_index]
-            row = tk.Frame(self.rows_frame)
-            row.pack(fill="x", padx=10, pady=2)
-            selected = True
-            if selections is not None:
-                selected = selections.get((result_index, seg_index), True)
-            var = tk.BooleanVar(value=selected)
-            ttk.Checkbutton(row, variable=var).pack(side="left")
-            ttk.Label(row, width=30, anchor="w",
-                      text=f"#{seg_index + 1:02d}  {a:.2f}-{b:.2f}{sec} "
-                           f"({b - a:.2f}{sec})").pack(side="left")
-            audio, _ca, _cb = segment_audio(analysis, seg_index)
-            wave = tk.Canvas(row, width=WAVE_WIDTH, height=WAVE_HEIGHT,
-                             bg="white", highlightthickness=1,
-                             highlightbackground="#cccccc",
-                             cursor="hand2")
-            peaks = waveform_peaks(audio, points=WAVE_WIDTH // 2)
-            for x, p in enumerate(peaks):
-                h = max(1, int(p * (WAVE_HEIGHT // 2 - 2)))
-                wave.create_line(x * 2, WAVE_HEIGHT // 2 - h,
-                                 x * 2, WAVE_HEIGHT // 2 + h,
-                                 fill="#3366cc")
-            playhead = wave.create_line(
-                0, 0, 0, WAVE_HEIGHT, fill="#e03131", width=2,
-                state="hidden")
-            wave.pack(side="left", padx=6)
-            wave.bind("<Button-1>",
-                      lambda e, r=result_index, s=seg_index:
-                      self._waveform_click(r, s, e))
-            wave.bind("<B1-Motion>",
-                      lambda e, r=result_index, s=seg_index:
-                      self._waveform_drag(r, s, e))
-            play_btn = ttk.Button(
-                row, text=self.t("play"), width=6,
-                command=lambda r=result_index, s=seg_index:
-                self._toggle_preview(r, s))
-            play_btn.pack(side="left")
-            self.rows.append({"result": result_index,
-                              "segment": seg_index, "var": var,
-                              "wave": wave, "playhead": playhead,
-                              "play_btn": play_btn})
+            self._create_row(result_index, seg_index, selections)
         self.save_btn.config(state="normal")
         threading.Thread(target=self._prepare_previews,
                          args=(result_index,), daemon=True).start()
+        self.root.after_idle(self._on_rows_configure)
+        if self.sort_global:
+            self.root.after_idle(self._rebuild_rows)
 
     def _on_sort_change(self, _event=None):
         labels = {self.t("sort_" + k): k for k in self.sort_keys}
-        self.sort_key = labels.get(self.sort_var.get(), "original")
+        new_key = labels.get(self.sort_var.get(), "original")
+        if new_key != self.sort_key:
+            self.sort_key = new_key
+            self.sort_order_var.set(self.t(
+                "sort_desc" if new_key in ("duration", "loudness")
+                else "sort_asc"))
         self.sort_desc = self.sort_order_var.get() == self.t("sort_desc")
+        self.sort_global = self.sort_global_var.get()
         if self.results:
             self._rebuild_rows()
 
@@ -864,6 +894,25 @@ class App:
         self.results = []
         self.rows = []
         self.empty_label = None
+        if self.sort_global and results:
+            self.results = results
+            if getattr(self, "empty_label", None) is not None:
+                self.empty_label = None
+            pairs = [(r, s) for r, analysis in enumerate(results)
+                     for s in range(len(analysis["segments"]))]
+            if self.sort_key != "original":
+                pairs.sort(key=lambda p: self._sort_value(
+                    results[p[0]], p[1]), reverse=self.sort_desc)
+            elif self.sort_desc:
+                pairs.reverse()
+            for r, s in pairs:
+                self._create_row(r, s, selections, show_name=True)
+            if pairs:
+                self.save_btn.config(state="normal")
+            for r in range(len(results)):
+                threading.Thread(target=self._prepare_previews,
+                                 args=(r,), daemon=True).start()
+            return
         for analysis in results:
             self._add_result_rows(analysis, selections=selections)
 

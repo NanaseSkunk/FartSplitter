@@ -10,7 +10,8 @@ if defined PY goto have_python
 
 echo Python 3.10+ was not found (the Microsoft Store stub does not count).
 echo Downloading Python 3.12.8 from python.org ...
-powershell -NoProfile -Command "Invoke-WebRequest 'https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe' -OutFile python-installer.exe"
+curl.exe -L --retry 3 -o python-installer.exe "https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe"
+if not exist python-installer.exe powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing 'https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe' -OutFile python-installer.exe"
 if not exist python-installer.exe goto fail
 powershell -NoProfile -Command "if ((Get-AuthenticodeSignature python-installer.exe).Status -ne 'Valid') { exit 1 }"
 if errorlevel 1 (
@@ -51,7 +52,17 @@ if errorlevel 1 (
 echo === Preparing ffmpeg ===
 if not exist vendor mkdir vendor
 if exist vendor\ffmpeg.exe if exist vendor\ffprobe.exe goto have_ffmpeg
-powershell -NoProfile -Command "Invoke-WebRequest 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile ffmpeg.zip; Expand-Archive -Force ffmpeg.zip ffmpeg_extract; Copy-Item (Get-ChildItem -Recurse ffmpeg_extract -Filter ffmpeg.exe | Select-Object -First 1).FullName vendor\ffmpeg.exe; Copy-Item (Get-ChildItem -Recurse ffmpeg_extract -Filter ffprobe.exe | Select-Object -First 1).FullName vendor\ffprobe.exe"
+if exist ffmpeg.zip del ffmpeg.zip
+curl.exe -fL --retry 2 --retry-delay 2 -o ffmpeg.zip "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+if not exist ffmpeg.zip curl.exe -fL --retry 2 --retry-delay 2 -o ffmpeg.zip "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+if not exist ffmpeg.zip goto ffmpeg_fail
+powershell -NoProfile -Command "Expand-Archive -Force ffmpeg.zip ffmpeg_extract; $f=Get-ChildItem -Recurse ffmpeg_extract -Filter ffmpeg.exe | Select-Object -First 1; if ($f) { Copy-Item $f.FullName vendor\ffmpeg.exe }; $p=Get-ChildItem -Recurse ffmpeg_extract -Filter ffprobe.exe | Select-Object -First 1; if ($p) { Copy-Item $p.FullName vendor\ffprobe.exe }"
+goto have_ffmpeg_check
+:ffmpeg_fail
+echo [ERROR] ffmpeg download failed. Check your internet connection,
+echo then run this file again.
+goto fail
+:have_ffmpeg_check
 if not exist vendor\ffmpeg.exe (
   echo [ERROR] ffmpeg download failed.
   echo Put ffmpeg.exe and ffprobe.exe into the vendor folder manually,
@@ -66,7 +77,7 @@ python -m PyInstaller --noconfirm --onedir --distpath . --windowed --noupx --nam
 if errorlevel 1 goto fail
 
 echo === Assembling release package ===
-set REL=release\FartSplitter-v1.1.0
+set REL=release\FartSplitter-v1.1.1
 if exist release rmdir /s /q release
 mkdir %REL%
 xcopy /e /i /q FartSplitter %REL% >nul
@@ -76,7 +87,7 @@ mkdir %REL%\output
 mkdir %REL%\licenses
 powershell -NoProfile -Command "Get-ChildItem -Recurse ffmpeg_extract -Include 'LICENSE*','COPYING*' -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName ('%REL%\licenses\ffmpeg_' + $_.Name) -Force }"
 powershell -NoProfile -Command "$h=(Get-FileHash '%REL%\FartSplitter.exe' -Algorithm SHA256).Hash.ToLower(); Set-Content -Encoding ascii '%REL%\SHA256SUMS.txt' ($h + '  FartSplitter.exe')"
-powershell -NoProfile -Command "Compress-Archive -Force -Path 'release\FartSplitter-v1.1.0' -DestinationPath 'release\FartSplitter-v1.1.0-windows.zip'"
+powershell -NoProfile -Command "Compress-Archive -Force -Path 'release\FartSplitter-v1.1.1' -DestinationPath 'release\FartSplitter-v1.1.1-windows.zip'"
 
 if exist build rmdir /s /q build
 
@@ -84,7 +95,7 @@ echo.
 echo ============================================================
 echo  Done.
 echo  For yourself:  FartSplitter\FartSplitter.exe
-echo  For sharing:   release\FartSplitter-v1.1.0-windows.zip
+echo  For sharing:   release\FartSplitter-v1.1.1-windows.zip
 echo  NOTE: the exe is unsigned, so SmartScreen may warn on
 echo  first launch. If Defender warns, choose "More info"
 echo  then "Run anyway".

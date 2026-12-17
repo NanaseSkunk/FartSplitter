@@ -16,6 +16,8 @@
 - **出力音量を統一**: 区間ごとの音量差をそろえます。
 - **左右から同じ音が聞こえるようにする**
 - **複数ファイルの書き出しを1つのフォルダにまとめる**: ファイル別フォルダを作らず、同じフォルダへ直接保存します。
+- **こもり除去**: こもった音の輪郭を出します。自動調整の対象です。
+- **結果の並び替え**: デフォルト／長さ／音の大きさで、昇順・降順に並び替えられます。
 - **言語**: 日本語／English／한국어 を切り替えられます。
 
 ## 保存形式
@@ -56,6 +58,8 @@ A Windows tool that removes ambient noise from video/audio files and automatical
 - **Normalize output volume**: evens out volume differences between segments.
 - **Make left and right channels identical**
 - **Put exports from multiple files into one folder**
+- **Reduce muffled sound**: brings out the definition of muffled sound. Included in auto adjust.
+- **Sort results**: by default order, length, or loudness, ascending or descending.
 - **Language**: switch between Japanese, English, and Korean.
 
 ## Save formats
@@ -96,6 +100,8 @@ A Windows tool that removes ambient noise from video/audio files and automatical
 - **출력 음량 통일**: 구간별 음량 차이를 맞춥니다.
 - **왼쪽과 오른쪽에서 같은 소리가 나게 하기**
 - **여러 파일의 출력을 하나의 폴더에 모으기**: 파일별 폴더를 만들지 않고 같은 폴더에 직접 저장합니다.
+- **먹먹함 제거**: 먹먹한 소리의 윤곽을 살립니다. 자동 조정에 포함됩니다.
+- **결과 정렬**: 기본값／길이／소리 크기로 오름차순·내림차순 정렬할 수 있습니다.
 - **언어**: 日本語／English／한국어 를 전환할 수 있습니다.
 
 ## 저장 형식
