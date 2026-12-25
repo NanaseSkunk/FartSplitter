@@ -9,16 +9,18 @@
 3. 必要に応じて設定を変更し、「解析」を押します。
 4. 解析結果で保存したい区間にチェックを入れ、波形をクリックしてプレビュー再生で確認できます。
 5. 保存形式を選び、「選択した項目を保存」を押します。出力先フォルダの初期値は、exe と同じ階層の `output` フォルダです。
+6. 分割せずにノイズ除去だけしたい場合は、「全体のノイズ除去済みファイルだけを保存する」にチェックを入れます。「解析」ボタンが「分割せずにノイズ除去して保存」に変わるので、保存形式を選んで押してください。全体の除去済みファイルが `fart_<元のファイル名>_full` という名前で、選択した形式で保存されます。「全体のノイズ除去済みファイルも保存する」とは同時に選べません。
 
 ## 主な設定
 
 - **自動調整**: ファイルごとに音量を解析して設定を自動で決めます。
 - **出力音量を統一**: 区間ごとの音量差をそろえます。
 - **左右から同じ音が聞こえるようにする**
-- **複数ファイルの書き出しを1つのフォルダにまとめる**: ファイル別フォルダを作らず、同じフォルダへ直接保存します。
+- **すべて同じフォルダに保存する**
 - **こもり除去**: こもった音の輪郭を出します。自動調整の対象です。
 - **結果の並び替え**: デフォルト／長さ／音の大きさで、昇順・降順に並び替えられます。
 - **言語**: 日本語／English／한국어 を切り替えられます。
+- **デフォルトに戻す**: すべての設定を初期値に戻します（言語と入力ファイルはそのままです）。
 
 ## 保存形式
 
@@ -51,16 +53,18 @@ A Windows tool that removes ambient noise from video/audio files and automatical
 3. Adjust settings if needed and click "Analyze".
 4. Check the segments you want to save. Click a waveform to preview it.
 5. Choose save formats and click "Save selected". The default output folder is `output` next to the exe.
+6. To remove noise without splitting, check "Save only the full denoised file". The "Analyze" button changes to "Denoise only and save"; choose save formats and click it. The full denoised file is saved as `fart_<original file name>_full` in the selected formats. It cannot be combined with "Also save the full denoised file".
 
 ## Main settings
 
 - **Auto adjust**: analyzes each file's volume and sets parameters.
 - **Normalize output volume**: evens out volume differences between segments.
 - **Make left and right channels identical**
-- **Put exports from multiple files into one folder**
+- **Save everything into one folder**
 - **Reduce muffled sound**: brings out the definition of muffled sound. Included in auto adjust.
 - **Sort results**: by default order, length, or loudness, ascending or descending.
 - **Language**: switch between Japanese, English, and Korean.
+- **Reset to defaults**: resets all settings to their defaults (language and input files are kept).
 
 ## Save formats
 
@@ -93,16 +97,18 @@ A Windows tool that removes ambient noise from video/audio files and automatical
 3. 필요에 따라 설정을 바꾸고 "분석"을 누릅니다.
 4. 분석 결과에서 저장할 구간에 체크하고, 파형을 클릭해 미리보기 재생으로 확인할 수 있습니다.
 5. 저장 형식을 고르고 "선택한 항목 저장"을 누릅니다. 출력 폴더의 기본값은 exe와 같은 위치의 `output` 폴더입니다.
+6. 분할 없이 노이즈만 제거하려면 "전체 노이즈 제거 파일만 저장하기"에 체크합니다. "분석" 버튼이 "분할 없이 노이즈 제거 저장"으로 바뀌므로, 저장 형식을 고르고 누르세요. 전체 노이즈 제거 파일이 `fart_<원본 파일명>_full` 이름으로 선택한 형식으로 저장됩니다. "전체 노이즈 제거 파일도 저장하기"와는 동시에 선택할 수 없습니다.
 
 ## 주요 설정
 
 - **자동 조정**: 파일별로 음량을 분석해 설정을 자동으로 정합니다.
 - **출력 음량 통일**: 구간별 음량 차이를 맞춥니다.
 - **왼쪽과 오른쪽에서 같은 소리가 나게 하기**
-- **여러 파일의 출력을 하나의 폴더에 모으기**: 파일별 폴더를 만들지 않고 같은 폴더에 직접 저장합니다.
+- **모두 같은 폴더에 저장하기**
 - **먹먹함 제거**: 먹먹한 소리의 윤곽을 살립니다. 자동 조정에 포함됩니다.
 - **결과 정렬**: 기본값／길이／소리 크기로 오름차순·내림차순 정렬할 수 있습니다.
 - **언어**: 日本語／English／한국어 를 전환할 수 있습니다.
+- **기본값으로 되돌리기**: 모든 설정을 기본값으로 되돌립니다(언어와 입력 파일은 그대로입니다).
 
 ## 저장 형식
 

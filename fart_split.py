@@ -46,6 +46,7 @@ MESSAGES = {
         "segment": "  #{i:02d} {a:6.2f}-{b:6.2f}秒 ({d:5.2f}秒) "
                    "ピーク {peak:.1f}dB",
         "ambient": "環境音 {ab} -> {aa}dB / 区間内 {sb} -> {sa}dB",
+        "ambient_only": "環境音 {ab} -> {aa}dB",
         "saved": "保存: {name} ({formats})",
         "none": "なし",
         "output": "出力先: {outdir}",
@@ -70,6 +71,7 @@ MESSAGES = {
         "segment": "  #{i:02d} {a:6.2f}-{b:6.2f}s ({d:5.2f}s) "
                    "peak {peak:.1f}dB",
         "ambient": "Ambient {ab} -> {aa}dB / in-segment {sb} -> {sa}dB",
+        "ambient_only": "Ambient {ab} -> {aa}dB",
         "saved": "Saved: {name} ({formats})",
         "none": "none",
         "output": "Output: {outdir}",
@@ -93,6 +95,7 @@ MESSAGES = {
         "segment": "  #{i:02d} {a:6.2f}-{b:6.2f}초 ({d:5.2f}초) "
                    "피크 {peak:.1f}dB",
         "ambient": "환경음 {ab} -> {aa}dB / 구간 안 {sb} -> {sa}dB",
+        "ambient_only": "환경음 {ab} -> {aa}dB",
         "saved": "저장: {name} ({formats})",
         "none": "없음",
         "output": "출력 위치: {outdir}",
@@ -521,10 +524,15 @@ def analyze_file(input_path, pad=0.25, merge_gap=0.45, min_duration=0.15,
     if progress:
         progress(0.95, msg(lang, "finishing"))
     if "ambient_before_db" in measure:
-        log(msg(lang, "ambient", ab=measure["ambient_before_db"],
-                aa=measure["ambient_after_db"],
-                sb=measure.get("segment_before_db"),
-                sa=measure.get("segment_after_db")))
+        if "segment_before_db" in measure:
+            log(msg(lang, "ambient", ab=measure["ambient_before_db"],
+                    aa=measure["ambient_after_db"],
+                    sb=measure["segment_before_db"],
+                    sa=measure["segment_after_db"]))
+        else:
+            log(msg(lang, "ambient_only",
+                    ab=measure["ambient_before_db"],
+                    aa=measure["ambient_after_db"]))
 
     if auto_info is not None:
         auto_info["demuffle"] = round(auto_demuffle(cleaned, segments), 2)
@@ -609,6 +617,78 @@ def normalize_gain_db(audio: np.ndarray, core_slice: slice,
         gain = min(gain, max_gain)
     return gain
 
+def _export_one(analysis, outdir, name, audio, ca, cb, formats):
+    input_path = analysis["input_path"]
+    saved = []
+    for fmt in formats:
+        target = (outdir / f"{name}.{fmt}").resolve()
+        if target == _safe_input_path(input_path):
+            continue
+        if fmt in AUDIO_FORMATS:
+            write_audio(target, audio, fmt)
+            saved.append(fmt)
+        elif fmt in VIDEO_FORMATS:
+            if not analysis["has_video"]:
+                continue
+            tmp_wav = outdir / f".{name}.tmp.wav"
+            write_wav(tmp_wav, audio)
+            try:
+                subprocess.run(
+                    [FFMPEG, "-v", "error"] + FFMPEG_INPUT_ARGS
+                    + ["-y", "-ss", f"{ca:.3f}", "-to", f"{cb:.3f}",
+                       "-i", str(_safe_input_path(input_path)),
+                       "-i", str(tmp_wav.resolve()),
+                       "-map", "0:v:0", "-map", "1:a:0"]
+                    + VIDEO_FORMATS[fmt]
+                    + ["-shortest", str(target)],
+                    check=True, stdin=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, timeout=1800, **NO_WINDOW)
+            finally:
+                tmp_wav.unlink(missing_ok=True)
+            saved.append(fmt)
+    return saved
+
+
+def _full_audio(analysis, normalize, balance, demuffle,
+                normalize_target_db=-18.0):
+    cleaned = analysis["cleaned"]
+    full = balance_stereo(cleaned.copy()) if balance else cleaned.copy()
+    full = demuffle_audio(full, demuffle)
+    if normalize and analysis["segments"]:
+        mask = region_mask(full.shape[1], analysis["segments"],
+                           0.0, inside=True)
+        if mask.sum() > SR // 10:
+            gain = float(np.clip(
+                normalize_target_db - rms_db(full[:, mask]),
+                -12.0, 18.0))
+            peak = float(np.abs(full).max()) or 1.0
+            gain = min(gain, 20 * np.log10(0.89 / peak))
+            full = full * (10 ** (gain / 20.0))
+    return full
+
+
+def export_full(analysis: dict, outdir=None, formats=("wav",),
+                normalize=False, balance=False,
+                normalize_target_db=-18.0, demuffle=0.0, log=print,
+                progress=None, lang="ja") -> None:
+    input_path = analysis["input_path"]
+    outdir = (Path(outdir) if outdir
+              else input_path.parent / (input_path.stem + "_farts"))
+    outdir.mkdir(parents=True, exist_ok=True)
+    if progress:
+        progress(0.0, msg(lang, "saving"))
+    full = _full_audio(analysis, normalize, balance, demuffle,
+                       normalize_target_db)
+    name = f"fart_{_safe_stem(input_path.stem)}_full"
+    saved = _export_one(analysis, outdir, name, full, 0.0,
+                        analysis["duration"], formats)
+    log(msg(lang, "saved", name=name,
+            formats=", ".join(saved) if saved else msg(lang, "none")))
+    if progress:
+        progress(1.0, msg(lang, "saved_done"))
+    log(msg(lang, "output", outdir=outdir))
+
+
 def export_segments(analysis: dict, indices, outdir=None,
                     formats=("wav",), normalize=False, balance=False,
                     normalize_target_db=-18.0, include_full=True,
@@ -616,60 +696,17 @@ def export_segments(analysis: dict, indices, outdir=None,
                     progress=None, lang="ja") -> None:
     input_path = analysis["input_path"]
     duration = analysis["duration"]
-    pad = analysis["params"]["pad"]
     outdir = (Path(outdir) if outdir
               else input_path.parent / (input_path.stem + "_farts"))
     outdir.mkdir(parents=True, exist_ok=True)
-    cleaned = analysis["cleaned"]
-
     stem = _safe_stem(input_path.stem)
 
-    def export_one(name, audio, ca, cb):
-        saved = []
-        for fmt in formats:
-            target = (outdir / f"{name}.{fmt}").resolve()
-            if target == _safe_input_path(input_path):
-                continue
-            if fmt in AUDIO_FORMATS:
-                write_audio(target, audio, fmt)
-                saved.append(fmt)
-            elif fmt in VIDEO_FORMATS:
-                if not analysis["has_video"]:
-                    continue
-                tmp_wav = outdir / f".{name}.tmp.wav"
-                write_wav(tmp_wav, audio)
-                try:
-                    subprocess.run(
-                        [FFMPEG, "-v", "error"] + FFMPEG_INPUT_ARGS
-                        + ["-y", "-ss", f"{ca:.3f}", "-to", f"{cb:.3f}",
-                           "-i", str(_safe_input_path(input_path)),
-                           "-i", str(tmp_wav.resolve()),
-                           "-map", "0:v:0", "-map", "1:a:0"]
-                        + VIDEO_FORMATS[fmt]
-                        + ["-shortest",
-                           str((outdir / f"{name}.{fmt}").resolve())],
-                        check=True, stdin=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL, timeout=1800, **NO_WINDOW)
-                finally:
-                    tmp_wav.unlink(missing_ok=True)
-                saved.append(fmt)
-        return saved
-
     if include_full:
-        full = balance_stereo(cleaned.copy()) if balance else cleaned.copy()
-        full = demuffle_audio(full, demuffle)
-        if normalize and analysis["segments"]:
-            mask = region_mask(full.shape[1], analysis["segments"],
-                               0.0, inside=True)
-            if mask.sum() > SR // 10:
-                gain = float(np.clip(
-                    normalize_target_db - rms_db(full[:, mask]),
-                    -12.0, 18.0))
-                peak = float(np.abs(full).max()) or 1.0
-                gain = min(gain, 20 * np.log10(0.89 / peak))
-                full = full * (10 ** (gain / 20.0))
+        full = _full_audio(analysis, normalize, balance, demuffle,
+                           normalize_target_db)
         full_name = f"fart_{stem}_full"
-        saved_full = export_one(full_name, full, 0.0, duration)
+        saved_full = _export_one(analysis, outdir, full_name, full,
+                                 0.0, duration, formats)
         log(msg(lang, "saved", name=full_name,
                 formats=", ".join(saved_full)
                 if saved_full else msg(lang, "none")))
@@ -692,14 +729,14 @@ def export_segments(analysis: dict, indices, outdir=None,
             audio = audio * (10 ** (gain_db / 20.0))
         audio = apply_fades(audio, fade_in, fade_out)
         name = f"fart_{stem}_{i:03d}"
-        saved = export_one(name, audio, ca, cb)
+        saved = _export_one(analysis, outdir, name, audio, ca, cb,
+                            formats)
         log(msg(lang, "saved", name=name,
                 formats=", ".join(saved) if saved else msg(lang, "none")))
 
     if progress:
         progress(1.0, msg(lang, "saved_done"))
     log(msg(lang, "output", outdir=outdir))
-
 
 def _processed_segment(analysis, index, normalize, target_db,
                        fade_in, fade_out, balance=False, demuffle=0.0):
@@ -792,7 +829,8 @@ def process_file(input_path, outdir=None, pad=0.25, merge_gap=0.45,
                  outside_attenuation_db=10.0, no_denoise=False,
                  audio_only=False, auto_adjust_enabled=False,
                  normalize=False, formats=None, fade_in=0.05,
-                 fade_out=0.30, log=print, lang="ja") -> dict:
+                 fade_out=0.30, denoise_only=False, balance=False,
+                 demuffle=0.0, log=print, lang="ja") -> dict:
     analysis = analyze_file(
         input_path, pad=pad, merge_gap=merge_gap,
         min_duration=min_duration, sensitivity=sensitivity,
@@ -802,10 +840,15 @@ def process_file(input_path, outdir=None, pad=0.25, merge_gap=0.45,
         log=log, lang=lang)
     if formats is None:
         formats = ("wav",) if audio_only else ("wav", "mp4")
+    if denoise_only:
+        return export_full(analysis, outdir=outdir, formats=formats,
+                           normalize=normalize, balance=balance,
+                           demuffle=demuffle, log=log, lang=lang)
     return export_segments(analysis, range(len(analysis["segments"])),
                            outdir=outdir, formats=formats,
-                           normalize=normalize, fade_in=fade_in,
-                           fade_out=fade_out, log=log, lang=lang)
+                           normalize=normalize, balance=balance,
+                           fade_in=fade_in, fade_out=fade_out,
+                           demuffle=demuffle, log=log, lang=lang)
 
 def main() -> int:
     ap = argparse.ArgumentParser(
@@ -828,6 +871,13 @@ def main() -> int:
     ap.add_argument("--normalize", action="store_true",
                     help="出力音量を統一する（区間RMS -18dB目安）")
     ap.add_argument("--no-denoise", action="store_true")
+    ap.add_argument("--denoise-only", action="store_true",
+                    help="分割せず、全体のノイズ除去済みファイルだけを"
+                         "保存する")
+    ap.add_argument("--balance", action="store_true",
+                    help="左右から同じ音が聞こえるようにする")
+    ap.add_argument("--demuffle", type=float, default=0.0,
+                    help="こもり除去の強さ (0-2.0、0で無効)")
     ap.add_argument("--audio-only", action="store_true",
                     help="動画形式を出さず音声形式だけ出す")
     ap.add_argument("--formats", default="wav",
@@ -857,6 +907,8 @@ def main() -> int:
                          formats=tuple(f.strip().lower() for f in
                                        args.formats.split(",") if f.strip()),
                          fade_in=args.fade_in, fade_out=args.fade_out,
+                         denoise_only=args.denoise_only,
+                         balance=args.balance, demuffle=args.demuffle,
                          lang=args.lang)
         except (FileNotFoundError, ValueError) as e:
             print(e, file=sys.stderr)

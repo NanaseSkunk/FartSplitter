@@ -25,7 +25,7 @@ if os.name == "nt":
 
 from fart_split import (SR, analyze_file, apply_fades,
                         balance_stereo, demuffle_audio,
-                        export_segments,
+                        export_full, export_segments,
                         normalize_gain_db, segment_audio, waveform_peaks,
                         write_wav)
 
@@ -79,12 +79,17 @@ STRINGS = {
         "tip_demuffle": "こもった音の輪郭を出します。1.0が標準、0で無効です。",
         "sec": "秒",
         "auto_adjust": "ファイルごとに音量を解析して調整を自動設定する",
+        "tip_auto_adjust": "ファイルごとに音量を解析して、感度・ノイズ除去・区間外の音・こもり除去を自動で決めます。",
         "normalize": "出力音量を自動で統一する",
+        "tip_normalize": "区間ごとの音量差をそろえます。",
         "balance": "左右から同じ音が聞こえるようにする",
+        "tip_balance": "左右をミックスして、両方から同じ音が聞こえるようにします。",
         "formats": "保存形式（複数選択可）",
         "audio": "音声:", "video": "動画:",
-        "include_full": "全体の除去済み音声も保存（選択した形式で出力）",
-        "merge": "複数ファイルの書き出しを1つのフォルダにまとめる",
+        "include_full": "全体のノイズ除去済みファイルも保存する",
+        "tip_include_full": "区間とは別に、全体の除去済みファイルも選択した形式で保存します。",
+        "merge": "すべて同じフォルダに保存する",
+        "tip_merge": "ファイル別フォルダを作らず、すべての書き出しを出力先フォルダへ直接保存します。",
         "output_dir": "出力先フォルダ",
         "browse": "参照…",
         "choose_output_title": "出力先フォルダを選択",
@@ -112,6 +117,17 @@ STRINGS = {
         "file_types": "動画・音声ファイル", "all_files": "すべてのファイル",
         "no_selection": "保存する区間が選択されていません。",
         "no_format": "保存形式を選択してください。",
+        "reset_defaults": "デフォルトに戻す",
+        "tip_reset": "すべての設定をデフォルトに戻します。"
+                     "言語と入力ファイルはそのままです。",
+        "reset_confirm": "すべての設定をデフォルトに戻しますか？\n"
+                         "（言語と入力ファイルはそのままです）",
+        "reset_done": "設定をデフォルトに戻しました。",
+        "denoise_only": "分割せずにノイズ除去して保存",
+        "denoise_only_check": "全体のノイズ除去済みファイルだけを保存する",
+        "tip_denoise_only": "区間に分けず、全体のノイズ除去済み"
+                            "ファイルを選択した形式で保存します。",
+        "denoise_only_saving": "=== ノイズ除去のみ保存: {name} ===",
     },
     "en": {
         "drop": "Drag and drop video / audio files here\n"
@@ -144,12 +160,17 @@ STRINGS = {
         "tip_demuffle": "Brings out the definition of muffled sound. 1.0 is standard, 0 is off.",
         "sec": "s",
         "auto_adjust": "Analyze volume per file and adjust automatically",
+        "tip_auto_adjust": "Analyzes each file's volume and sets sensitivity, noise reduction, outside attenuation and muffle reduction automatically.",
         "normalize": "Normalize output volume automatically",
+        "tip_normalize": "Evens out volume differences between segments.",
         "balance": "Make left and right channels identical",
+        "tip_balance": "Mixes left and right so both channels play the same sound.",
         "formats": "Save formats (multiple selection)",
         "audio": "Audio:", "video": "Video:",
-        "include_full": "Also save full denoised audio (in the selected formats)",
-        "merge": "Put exports from multiple files into one folder",
+        "include_full": "Also save the full denoised file",
+        "tip_include_full": "Also saves the full denoised file in the selected formats, in addition to the segments.",
+        "merge": "Save everything into one folder",
+        "tip_merge": "Saves all exports directly into the output folder, without per-file folders.",
         "output_dir": "Output folder",
         "browse": "Browse…",
         "choose_output_title": "Select output folder",
@@ -178,6 +199,18 @@ STRINGS = {
         "file_types": "Video / audio files", "all_files": "All files",
         "no_selection": "No segments are selected.",
         "no_format": "Select at least one save format.",
+        "reset_defaults": "Reset to defaults",
+        "tip_reset": "Reset all settings to their defaults. "
+                     "Language and input files are kept.",
+        "reset_confirm": "Reset all settings to their defaults?\n"
+                         "(Language and input files are kept.)",
+        "reset_done": "Settings were reset to defaults.",
+        "denoise_only": "Denoise only and save",
+        "denoise_only_check": "Save only the full denoised file",
+        "tip_denoise_only": "Save the full denoised file in the "
+                            "selected formats, without splitting "
+                            "it into segments.",
+        "denoise_only_saving": "=== Denoise only: {name} ===",
     },
     "ko": {
         "drop": "동영상·오디오 파일을 여기에 드래그 앤 드롭\n"
@@ -209,12 +242,17 @@ STRINGS = {
         "tip_demuffle": "먹먹한 소리의 윤곽을 살립니다. 1.0이 표준, 0이면 꺼집니다.",
         "sec": "초",
         "auto_adjust": "파일별로 음량을 분석해 설정을 자동 조정",
+        "tip_auto_adjust": "파일별로 음량을 분석해 감도·노이즈 제거·구간 밖 소리·먹먹함 제거를 자동으로 정합니다.",
         "normalize": "출력 음량을 자동으로 통일",
+        "tip_normalize": "구간별 음량 차이를 맞춥니다.",
         "balance": "왼쪽과 오른쪽에서 같은 소리가 나게 하기",
+        "tip_balance": "왼쪽과 오른쪽을 섞어 양쪽에서 같은 소리가 나게 합니다.",
         "formats": "저장 형식 (복수 선택 가능)",
         "audio": "오디오:", "video": "동영상:",
-        "include_full": "전체 노이즈 제거 오디오도 저장 (선택한 형식으로 출력)",
-        "merge": "여러 파일의 출력을 하나의 폴더에 모으기",
+        "include_full": "전체 노이즈 제거 파일도 저장하기",
+        "tip_include_full": "구간과 별도로 전체 노이즈 제거 파일도 선택한 형식으로 저장합니다.",
+        "merge": "모두 같은 폴더에 저장하기",
+        "tip_merge": "파일별 폴더를 만들지 않고 모든 출력을 출력 폴더에 직접 저장합니다.",
         "output_dir": "출력 폴더",
         "browse": "찾아보기…",
         "choose_output_title": "출력 폴더 선택",
@@ -243,6 +281,17 @@ STRINGS = {
         "file_types": "동영상·오디오 파일", "all_files": "모든 파일",
         "no_selection": "저장할 구간이 선택되지 않았습니다.",
         "no_format": "저장 형식을 선택해 주세요.",
+        "reset_defaults": "기본값으로 되돌리기",
+        "tip_reset": "모든 설정을 기본값으로 되돌립니다. "
+                     "언어와 입력 파일은 그대로입니다.",
+        "reset_confirm": "모든 설정을 기본값으로 되돌릴까요?\n"
+                         "(언어와 입력 파일은 그대로입니다)",
+        "reset_done": "설정을 기본값으로 되돌렸습니다.",
+        "denoise_only": "분할 없이 노이즈 제거 저장",
+        "denoise_only_check": "전체 노이즈 제거 파일만 저장하기",
+        "tip_denoise_only": "구간으로 나누지 않고, 전체 노이즈 제거 "
+                            "파일을 선택한 형식으로 저장합니다.",
+        "denoise_only_saving": "=== 노이즈 제거만 저장: {name} ===",
     },
 }
 
@@ -324,7 +373,7 @@ class Tooltip:
 class App:
     def __init__(self, root):
         self.root = root
-        root.title("FartSplitter v1.1.1")
+        root.title("FartSplitter v1.2.0")
         root.geometry("1220x840")
         root.minsize(980, 660)
         self.lang = detect_language()
@@ -349,6 +398,7 @@ class App:
         self._apply_font()
         self._build_ui()
         self._apply_auto_state()
+        self._apply_conflict_state()
         root.after(80, self._poll_queue)
         root.after(60, self._update_playback)
         root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -424,6 +474,11 @@ class App:
         lang_box.bind("<<ComboboxSelected>>",
                       lambda _e: self.root.after_idle(
                           self._on_language_change))
+        self.reset_btn = ttk.Button(
+            lang_row, text=self.t("reset_defaults"),
+            command=self._reset_defaults)
+        self.reset_btn.pack(side="right")
+        Tooltip(self.reset_btn, self.t("tip_reset"))
 
         file_frame = ttk.LabelFrame(left, text=self.t("input_files"))
         file_frame.pack(fill="x", **pad)
@@ -490,14 +545,15 @@ class App:
             self.include_full = tk.BooleanVar(value=False)
             for fmt in AUDIO_FORMATS + VIDEO_FORMATS:
                 self.format_vars[fmt] = tk.BooleanVar(value=(fmt == "wav"))
-        ttk.Checkbutton(left, text=self.t("auto_adjust"),
-                        variable=self.auto_adjust,
-                        command=self._apply_auto_state).pack(
-                            anchor="w", padx=8)
-        ttk.Checkbutton(left, text=self.t("normalize"),
-                        variable=self.normalize).pack(anchor="w", padx=8)
-        ttk.Checkbutton(left, text=self.t("balance"),
-                        variable=self.balance).pack(anchor="w", padx=8)
+        for key, var, command in (
+                ("auto_adjust", self.auto_adjust,
+                 self._apply_auto_state),
+                ("normalize", self.normalize, None),
+                ("balance", self.balance, None)):
+            check = ttk.Checkbutton(left, text=self.t(key),
+                                    variable=var, command=command)
+            check.pack(anchor="w", padx=8)
+            Tooltip(check, self.t(f"tip_{key}"))
 
         fmt_frame = ttk.LabelFrame(left, text=self.t("formats"))
         fmt_frame.pack(fill="x", **pad)
@@ -515,24 +571,36 @@ class App:
                                 row=1, column=col, padx=3, sticky="w")
         for col in range(1, 6):
             fmt_frame.columnconfigure(col, uniform="fmt", weight=1)
-        ttk.Checkbutton(fmt_frame, text=self.t("include_full"),
-                        variable=self.include_full).grid(
-                            row=2, column=0, columnspan=6, padx=6,
-                            pady=3, sticky="w")
+        self.include_full_check = ttk.Checkbutton(
+            fmt_frame, text=self.t("include_full"),
+            variable=self.include_full,
+            command=self._apply_conflict_state)
+        self.include_full_check.grid(row=2, column=0, columnspan=6,
+                                     padx=6, pady=3, sticky="w")
+        Tooltip(self.include_full_check, self.t("tip_include_full"))
         if not hasattr(self, "merge"):
             self.merge = tk.BooleanVar(value=False)
+            self.denoise_only = tk.BooleanVar(value=False)
             DEFAULT_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
             self.output_dir = tk.StringVar(
                 value=str(DEFAULT_OUTPUT_DIR))
-        ttk.Checkbutton(fmt_frame, text=self.t("merge"),
-                        variable=self.merge).grid(
-                            row=3, column=0, columnspan=6, padx=6,
-                            pady=3, sticky="w")
+        merge_check = ttk.Checkbutton(
+            fmt_frame, text=self.t("merge"), variable=self.merge)
+        merge_check.grid(row=3, column=0, columnspan=6, padx=6,
+                         pady=3, sticky="w")
+        Tooltip(merge_check, self.t("tip_merge"))
+        self.denoise_only_check = ttk.Checkbutton(
+            fmt_frame, text=self.t("denoise_only_check"),
+            variable=self.denoise_only,
+            command=self._on_denoise_only_toggle)
+        self.denoise_only_check.grid(row=4, column=0, columnspan=6,
+                                     padx=6, pady=3, sticky="w")
+        Tooltip(self.denoise_only_check, self.t("tip_denoise_only"))
         ttk.Label(fmt_frame, text=self.t("output_dir")).grid(
-            row=4, column=0, columnspan=6, padx=6, pady=(6, 0),
+            row=5, column=0, columnspan=6, padx=6, pady=(6, 0),
             sticky="w")
         out_row = tk.Frame(fmt_frame)
-        out_row.grid(row=5, column=0, columnspan=6, padx=6, pady=3,
+        out_row.grid(row=6, column=0, columnspan=6, padx=6, pady=3,
                      sticky="ew")
         ttk.Entry(out_row, textvariable=self.output_dir).pack(
             side="left", fill="x", expand=True)
@@ -541,7 +609,10 @@ class App:
                        side="left", padx=(6, 0))
 
         self.analyze_btn = ttk.Button(
-            left, text=self.t("analyze"), command=self._start_analyze,
+            left,
+            text=self.t("denoise_only" if self.denoise_only.get()
+                        else "analyze"),
+            command=self._start_analyze,
             state="normal" if self.files and not self.busy else "disabled")
         self.analyze_btn.pack(fill="x", padx=7, pady=6)
 
@@ -641,6 +712,7 @@ class App:
         self.rows = []
         self._build_ui()
         self._apply_auto_state()
+        self._apply_conflict_state()
         if log_text:
             self._log(log_text)
         for analysis in results:
@@ -673,6 +745,56 @@ class App:
         for key in AUTO_KEYS:
             if key in self.scales:
                 self.scales[key].config(state=state)
+
+    def _apply_conflict_state(self):
+        if self.include_full.get() and self.denoise_only.get():
+            self.include_full.set(False)
+        self.include_full_check.config(
+            state="disabled" if self.denoise_only.get() else "normal")
+        self.denoise_only_check.config(
+            state="disabled" if self.include_full.get() else "normal")
+        fade_state = "disabled" if self.denoise_only.get() else "normal"
+        for key in ("fade_in", "fade_out"):
+            if key in self.scales:
+                self.scales[key].config(state=fade_state)
+
+    def _on_denoise_only_toggle(self):
+        self._update_analyze_button_text()
+        self._apply_conflict_state()
+
+    def _reset_defaults(self):
+        if self.busy:
+            return
+        if not messagebox.askyesno("FartSplitter",
+                                   self.t("reset_confirm")):
+            return
+        for key, _lo, _hi, default, _fmt in SLIDERS:
+            self.vars[key][0].set(default)
+            self._refresh_value(key)
+        self.auto_adjust.set(True)
+        self.normalize.set(True)
+        self.balance.set(True)
+        self.include_full.set(False)
+        self.merge.set(False)
+        self.denoise_only.set(False)
+        self._update_analyze_button_text()
+        for fmt, var in self.format_vars.items():
+            var.set(fmt == "wav")
+        DEFAULT_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        self.output_dir.set(str(DEFAULT_OUTPUT_DIR))
+        self.sort_key = "original"
+        self.sort_desc = False
+        self.sort_global = False
+        if hasattr(self, "sort_var"):
+            self.sort_var.set(self.t("sort_original"))
+            self.sort_order_var.set(self.t("sort_asc"))
+            self.sort_global_var.set(False)
+        self._apply_auto_state()
+        self._apply_conflict_state()
+        if self.results:
+            self._rebuild_rows()
+        self._save_settings()
+        self._log(self.t("reset_done"))
 
     def _choose_files(self):
         file_types = [
@@ -712,27 +834,37 @@ class App:
                 self.files.append(path)
                 self.file_list.insert("end", str(path))
         self._update_drop_hint()
+        self._update_action_buttons()
+
+    def _update_action_buttons(self):
+        state = "normal" if self.files and not self.busy else "disabled"
+        self.analyze_btn.config(state=state)
+
+    def _update_analyze_button_text(self):
         self.analyze_btn.config(
-            state="normal" if self.files and not self.busy else "disabled")
+            text=self.t("denoise_only" if self.denoise_only.get()
+                        else "analyze"))
 
     def _remove_selected_files(self):
         for i in reversed(self.file_list.curselection()):
             self.file_list.delete(i)
             del self.files[i]
         self._update_drop_hint()
-        if not self.files:
-            self.analyze_btn.config(state="disabled")
+        self._update_action_buttons()
 
     def _clear_files(self):
         self.files = []
         self.file_list.delete(0, "end")
         self._update_drop_hint()
-        self.analyze_btn.config(state="disabled")
+        self._update_action_buttons()
 
     def _analyze_params(self):
         return {key: self.vars[key][0].get() for key in ANALYZE_KEYS}
 
     def _start_analyze(self):
+        if self.denoise_only.get():
+            self._start_denoise_only()
+            return
         if self.busy or not self.files:
             return
         self._stop_preview()
@@ -766,6 +898,75 @@ class App:
                         name=path.name, e=e)))
                 progress(1.0, {"en": "Error", "ko": "오류"}.get(lang, "エラー"))
         done_label = {"en": "Analysis complete", "ko": "분석 완료"}.get(lang, "解析完了")
+        self.log_queue.put(("progress", (100.0, done_label)))
+        self.log_queue.put(("done", None))
+
+    def _start_denoise_only(self):
+        if self.busy or not self.files:
+            return
+        formats = tuple(fmt for fmt, var in self.format_vars.items()
+                        if var.get())
+        if not formats:
+            messagebox.showinfo("FartSplitter", self.t("no_format"))
+            return
+        self._stop_preview()
+        self._set_busy(True)
+        threading.Thread(
+            target=self._denoise_only_worker,
+            args=(list(self.files), self._analyze_params(),
+                  self.auto_adjust.get(), formats,
+                  self.normalize.get(), self.balance.get(),
+                  self.vars["demuffle"][0].get(), self.merge.get(),
+                  self.output_dir.get().strip(), self.lang),
+            daemon=True).start()
+
+    def _denoise_only_worker(self, files, params, auto, formats,
+                             normalize, balance, demuffle, merge,
+                             output_dir, lang):
+        base_outdir = (Path(output_dir) if output_dir
+                       else DEFAULT_OUTPUT_DIR)
+        base_outdir.mkdir(parents=True, exist_ok=True)
+        total = max(1, len(files))
+        for i, path in enumerate(files):
+            self.log_queue.put(
+                ("log", "\n" + STRINGS[lang]["denoise_only_saving"].format(
+                    name=path.name)))
+
+            def progress(frac, label, i=i, path=path):
+                pct = (i + frac) / total * 100
+                self.log_queue.put(
+                    ("progress", (pct, f"{path.name}: {label}")))
+
+            try:
+                analysis = analyze_file(
+                    path, auto_adjust_enabled=auto,
+                    log=lambda m: self.log_queue.put(("log", str(m))),
+                    progress=lambda frac, label: progress(
+                        frac * 0.9, label),
+                    lang=lang, **params)
+                effective = demuffle
+                if auto:
+                    info = analysis.get("auto_adjust") or {}
+                    if "demuffle" in info:
+                        effective = float(info["demuffle"])
+                file_outdir = (
+                    base_outdir if merge else
+                    base_outdir / (path.stem + "_farts"))
+                export_full(
+                    analysis, outdir=file_outdir, formats=formats,
+                    normalize=normalize, balance=balance,
+                    demuffle=effective,
+                    log=lambda m: self.log_queue.put(("log", str(m))),
+                    progress=lambda frac, label: progress(
+                        0.9 + frac * 0.1, label),
+                    lang=lang)
+                self.last_outdir = file_outdir
+            except Exception as e:
+                self.log_queue.put(
+                    ("log", STRINGS[lang]["error"].format(
+                        name=path.name, e=e)))
+                progress(1.0, {"en": "Error", "ko": "오류"}.get(lang, "エラー"))
+        done_label = {"en": "Save complete", "ko": "저장 완료"}.get(lang, "保存完了")
         self.log_queue.put(("progress", (100.0, done_label)))
         self.log_queue.put(("done", None))
 
@@ -1144,6 +1345,22 @@ class App:
     def _start_save(self):
         if self.busy:
             return
+        if self.denoise_only.get() and self.results:
+            formats = tuple(fmt for fmt, var in self.format_vars.items()
+                            if var.get())
+            if not formats:
+                messagebox.showinfo("FartSplitter", self.t("no_format"))
+                return
+            self._stop_preview()
+            self._set_busy(True)
+            threading.Thread(
+                target=self._save_full_only_worker,
+                args=(list(self.results), formats, self.normalize.get(),
+                      self.balance.get(), self.auto_adjust.get(),
+                      self.vars["demuffle"][0].get(), self.merge.get(),
+                      self.output_dir.get().strip(), self.lang),
+                daemon=True).start()
+            return
         selected = {}
         for row in self.rows:
             if row["var"].get():
@@ -1167,6 +1384,47 @@ class App:
                   self.merge.get(),
                   self.output_dir.get().strip()),
             daemon=True).start()
+
+    def _save_full_only_worker(self, results, formats, normalize,
+                               balance, auto, demuffle, merge,
+                               output_dir, lang):
+        base_outdir = (Path(output_dir) if output_dir
+                       else DEFAULT_OUTPUT_DIR)
+        base_outdir.mkdir(parents=True, exist_ok=True)
+        total = max(1, len(results))
+        for i, analysis in enumerate(results):
+            path = analysis["input_path"]
+            self.log_queue.put(
+                ("log", "\n" + STRINGS[lang]["denoise_only_saving"].format(
+                    name=path.name)))
+
+            def progress(frac, label, i=i):
+                self.log_queue.put(
+                    ("progress", ((i + frac) / total * 100, label)))
+
+            try:
+                effective = demuffle
+                if auto:
+                    info = analysis.get("auto_adjust") or {}
+                    if "demuffle" in info:
+                        effective = float(info["demuffle"])
+                file_outdir = (
+                    base_outdir if merge else
+                    base_outdir / (path.stem + "_farts"))
+                export_full(
+                    analysis, outdir=file_outdir, formats=formats,
+                    normalize=normalize, balance=balance,
+                    demuffle=effective,
+                    log=lambda m: self.log_queue.put(("log", str(m))),
+                    progress=progress, lang=lang)
+                self.last_outdir = file_outdir
+            except Exception as e:
+                self.log_queue.put(
+                    ("log", STRINGS[lang]["error"].format(
+                        name=path.name, e=e)))
+        done_label = {"en": "Save complete", "ko": "저장 완료"}.get(lang, "保存完了")
+        self.log_queue.put(("progress", (100.0, done_label)))
+        self.log_queue.put(("done", None))
 
     def _save_worker(self, selected, formats, normalize, include_full,
                      fade_in, fade_out, lang,
@@ -1211,8 +1469,8 @@ class App:
 
     def _set_busy(self, busy):
         self.busy = busy
-        self.analyze_btn.config(
-            state="disabled" if busy or not self.files else "normal")
+        self._update_action_buttons()
+        self.reset_btn.config(state="disabled" if busy else "normal")
         if not busy and self.rows:
             self.save_btn.config(state="normal")
 
@@ -1279,6 +1537,8 @@ class App:
                 value=bool(data.get("include_full", False)))
             self.merge = tk.BooleanVar(
                 value=bool(data.get("merge", False)))
+            self.denoise_only = tk.BooleanVar(
+                value=bool(data.get("denoise_only", False)))
             output_dir = data.get("output_dir", "")
             DEFAULT_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
             self.output_dir = tk.StringVar(
@@ -1291,8 +1551,7 @@ class App:
         except Exception:
             pass
 
-    def _on_close(self):
-        self._stop_preview()
+    def _save_settings(self):
         try:
             data = {key: var.get() for key, (var, _fmt) in self.vars.items()}
             data.update({"settings_version": SETTINGS_VERSION,
@@ -1302,12 +1561,17 @@ class App:
                          "balance": self.balance.get(),
                          "include_full": self.include_full.get(),
                          "merge": self.merge.get(),
+                         "denoise_only": self.denoise_only.get(),
                          "output_dir": self.output_dir.get()})
             for fmt, var in self.format_vars.items():
                 data[f"fmt_{fmt}"] = var.get()
             SETTINGS_PATH.write_text(json.dumps(data), encoding="utf-8")
         except Exception:
             pass
+
+    def _on_close(self):
+        self._stop_preview()
+        self._save_settings()
         self.root.destroy()
 
 def main():
